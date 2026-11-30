@@ -451,6 +451,33 @@ def main():
                 'confidence': '代码实证 (常量) / 静态推断 (单位)',
             },
             'phaseEvidence': PHASE_EVIDENCE,
+            'flashPrimitives': {
+                'controller': '0x40062000',
+                'regs': {
+                    '+0x04': 'status: bit0=busy, bit2=fail',
+                    '+0x08': 'command: 1=program word, 2=erase; bit6(0x40)=trigger',
+                    '+0x0C': 'data word',
+                    '+0x10': 'target address',
+                },
+                'programByte': '0x58D4(addr, byteLen, src) -> 0 = ok; copies 4B at a time',
+                'programWord': '0x5956(addr, wordCount, src) -> same, counted in words',
+                'wrapper': '0x1D16(addr, src, len): copy to RAM staging 0x20000C7A -> 0x58D4; result 1 => infinite loop (halt)',
+                'erase': 'inside 0x58B0 block: command 2 + address; caller not yet located',
+                'confidence': '代码实证',
+            },
+            'f0Semantics': {
+                'target': 'flash 0x6200, 8 bytes',
+                'payload': '{0xA5, 7 status bytes read from RAM}',
+                'imageDefaultAt0x6200': 'A5 00 01 04 04 01 00 FF ...',
+                'verdict': '04 f0 写的是 flash 0x6200 上的 8 字节状态记录, 不是键位段也不直接是宏段',
+                'confidence': '代码实证 (目标与内容) / 静态推断 (是否影响持久化)',
+            },
+            'matrixBuffers': {
+                'addr': ['0x2000078E', '0x2000088A', '0x20000986'],
+                'entries': 0x7E,
+                'note': '三块 126 x u16 缓冲, 间距 0xFC; 疑似扫描矩阵/报告状态, 与 144 格寻址空间不同',
+                'confidence': '静态推断',
+            },
             'cmd05': '0x5198 仅 MOVS r0,#1 后返回, 无任何副作用 => 04 05 是空操作 (代码实证)',
         },
     }
