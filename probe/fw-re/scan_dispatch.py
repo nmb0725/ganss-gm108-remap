@@ -307,6 +307,29 @@ def dump(img, lo, hi):
 
 def main():
     img = open(BIN, 'rb').read()
+    if len(sys.argv) >= 3 and sys.argv[1] == 'clusters':
+        vals = {int(x, 0) for x in sys.argv[2].split(',')}
+        hits = [(a, rn, im) for a, rn, im in scan_cmp_imm(img) if im in vals]
+        best = []
+        for reg in range(8):
+            g = [(a, imm) for a, rn, imm in hits if rn == reg]
+            for i in range(len(g)):
+                win = [(a, im) for a, im in g[i:] if a - g[i][0] <= 96]
+                kinds = {im for _, im in win}
+                if len(kinds) >= 3:
+                    best.append((len(kinds), reg, g[i][0], win))
+        best.sort(reverse=True)
+        seen = set()
+        print('同寄存器多样立即数簇 (窗口 96B, 覆盖 >=3 种):')
+        for n, reg, start, win in best[:12]:
+            key = (reg, start)
+            if key in seen:
+                continue
+            seen.add(key)
+            print('  r%d @0x%04X..0x%04X  %d 种: %s' % (
+                reg, start, win[-1][0], n,
+                ' '.join('%02X@0x%X' % (im, a) for a, im in win)))
+        return 0
     if len(sys.argv) >= 3 and sys.argv[1] == 'xref':
         val = int(sys.argv[2], 0)
         print('literal-ref sites for 0x%08X:' % val)
