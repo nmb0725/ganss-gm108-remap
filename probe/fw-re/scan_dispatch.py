@@ -451,6 +451,27 @@ def main():
                 'confidence': '代码实证 (常量) / 静态推断 (单位)',
             },
             'phaseEvidence': PHASE_EVIDENCE,
+            'stateMachine': {
+                'func': '0x547C',
+                'switchOn': 'state byte [0x200001E8]',
+                'table': '0x5488 bytes 05 04 07 0A 0D 10 13 00 -> 8 cases',
+                'cases': {
+                    '0': '0x5228  命令接收 (report[0]==4 -> 分发器 0x513E)',
+                    '1': '0x5068  读: flash -> 应答缓冲 0x200002AC',
+                    '2': '0x4F92  写: 只有 BL 0x5956 (program words)',
+                    '3': '0x4EB0  构造 04 02 状态应答',
+                    '4': '0x4E84  清 pending 位并记录结果',
+                },
+                'confidence': '代码实证',
+            },
+            'eraseCallers': {
+                'eraseFunc': '0x58B0 (cmd 2 + addr + trigger, poll busy)',
+                'directBlCallers': [],
+                'literalPointers': [],
+                'writePath': '0x4F92 -> 0x5956 only (program), 无擦除调用',
+                'verdict': '应用代码中未找到擦除调用: 要么控制器 program 前隐式擦页(硬件行为), 要么擦除发生在未定位路径',
+                'confidence': '代码实证(未找到) / 静态推断(隐式擦页可能性)',
+            },
             'flashPrimitives': {
                 'controller': '0x40062000',
                 'regs': {
