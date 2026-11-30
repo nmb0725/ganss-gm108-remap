@@ -134,6 +134,173 @@ SECOND_PHASE = [
     (0x17, 0x01, 0x9080, 'cnt', 2, True),
 ]
 
+# --- T3: 默认键码表与动作类型分派 (0x8888 / 0x8878 / 0x2232) ---
+# 默认键码表: 扫描槽 -> {正常码, Fn 码}, 每项 2 字节; 槽数 = u16@0x88E2
+KEY_TABLE = 0x8888
+KEY_TABLE_COUNT_PTR = 0x88E2      # u16: 槽数 (实测 45)
+GROUP_TABLE = 0x8878              # 16 字节: 扫描组(0..15) -> 键码 (顶行扫描顺序)
+CONSUMER_TABLE = 0x88F4           # 32 x u16: 内部码 0xB0..0xCF -> HID Consumer usage
+ACTION_SWITCH_TABLE = 0x2232      # switch8 表: 动作类型 0..9 -> 1 字节偏移(x2)
+ACTION_SWITCH_BASE = 0x2232
+
+# 由 0x217C 的 switch8 解出: 动作类型 -> (目标地址, 语义)
+ACTIONS = [
+    (0, 0x21BC, '默认键 (返回 1, 走默认键码)'),
+    (1, 0x2416, '空操作 (返回 0)'),
+    (2, 0x223C, '改键/组合: mod? 字节1=1 时按位增删 0x2000017B+1, =3 时写 0x2000017B+4'),
+    (3, 0x2298, '修饰+键: 字节1=修饰位 写入 0x2000016E 并清/置, 字节2 作键码'),
+    (4, 0x22DA, '消费者(多媒体): 槽 0x20000176 = {3, 字节1, 字节2} (u16 usage)'),
+    (5, 0x22FE, '单字节位域: 0x20000179+1 = 字节1'),
+    (6, 0x231A, '条件位域: 字节1==2 且按下时 0x20000179+1 = 字节1'),
+    (7, 0x234A, '宏播放: 字节1=槽 -> *(u32*)(0x9780+槽*4+0x10), 步数/指针就绪'),
+    (8, 0x23E4, '转发键位记录: 按下时 [0x200001A0]=0x90C0+槽*4, 游标 0x200001A4=1'),
+    (9, 0x2416, '空操作 (同 1)'),
+]
+
+# HID Keyboard/Keypad usage (0x04..0x67) 常用名, 仅用于可读输出
+HID_KB = {
+    0x04: 'A', 0x05: 'B', 0x06: 'C', 0x07: 'D', 0x08: 'E', 0x09: 'F', 0x0A: 'G',
+    0x0B: 'H', 0x0C: 'I', 0x0D: 'J', 0x0E: 'K', 0x0F: 'L', 0x10: 'M', 0x11: 'N',
+    0x12: 'O', 0x13: 'P', 0x14: 'Q', 0x15: 'R', 0x16: 'S', 0x17: 'T', 0x18: 'U',
+    0x19: 'V', 0x1A: 'W', 0x1B: 'X', 0x1C: 'Y', 0x1D: 'Z',
+    0x1E: '1', 0x1F: '2', 0x20: '3', 0x21: '4', 0x22: '5', 0x23: '6', 0x24: '7',
+    0x25: '8', 0x26: '9', 0x27: '0', 0x28: 'Enter', 0x29: 'Esc', 0x2A: 'Backspace',
+    0x2B: 'Tab', 0x2C: 'Space', 0x2D: '-', 0x2E: '=', 0x2F: '[', 0x30: ']',
+    0x31: '\\', 0x33: ';', 0x34: "'", 0x35: '`', 0x36: ',', 0x37: '.', 0x38: '/',
+    0x39: 'CapsLock', 0x3A: 'F1', 0x3B: 'F2', 0x3C: 'F3', 0x3D: 'F4', 0x3E: 'F5',
+    0x3F: 'F6', 0x40: 'F7', 0x41: 'F8', 0x42: 'F9', 0x43: 'F10', 0x44: 'F11',
+    0x45: 'F12', 0x46: 'PrtScr', 0x47: 'ScrollLock', 0x48: 'Pause', 0x49: 'Insert',
+    0x4A: 'Home', 0x4B: 'PgUp', 0x4C: 'Delete', 0x4D: 'End', 0x4E: 'PgDn',
+    0x4F: 'Right', 0x50: 'Left', 0x51: 'Down', 0x52: 'Up', 0x53: 'NumLock',
+    0x54: 'Num /', 0x55: 'Num *', 0x56: 'Num -', 0x57: 'Num +', 0x58: 'Num Enter',
+    0x59: 'Num 1', 0x5A: 'Num 2', 0x5B: 'Num 3', 0x5C: 'Num 4', 0x5D: 'Num 5',
+    0x5E: 'Num 6', 0x5F: 'Num 7', 0x60: 'Num 8', 0x61: 'Num 9', 0x62: 'Num 0',
+    0x63: 'Num .', 0x64: 'NonUS\\', 0x65: 'App', 0x67: 'Num =',
+}
+
+
+def code_name(v):
+    """把内部键码翻译成可读名 (区分修饰/消费者/普通 HID/厂商特殊)."""
+    if 0xA0 <= v <= 0xA7:
+        return 'MOD[%s]' % ['LCTRL', 'LSHIFT', 'LALT', 'LGUI',
+                           'RCTRL', 'RSHIFT', 'RALT', 'RGUI'][v - 0xA0]
+    if 0xA8 <= v <= 0xAA:
+        return 'BIT[%d]' % (v - 0xA8)
+    if 0xB0 <= v <= 0xCF:
+        return 'CONSUMER[%d]' % (v - 0xB0)
+    if v in HID_KB:
+        return HID_KB[v]
+    return 'VENDOR_0x%02X' % v
+
+
+# 厂商特殊码 0x90..0x9F: 由主键处理函数 (0x3528 的后续 switch 链, 0x2B36..0x3100) 逐码比较
+# 每项: (码, 命中地址, 语义)
+VENDOR_CODES = [
+    (0x90, '0x2B36', '灯效模式 = 0x11; 已为 0x11 时翻转开关 0x2000021F(置1清 0x20000210 与 0x20000486[19])'),
+    (0x91, '0x2C6C', '灯效模式循环 0x08 -> 0x09 -> 0x0A'),
+    (0x92, '0x2CB8', '灯效模式循环 0x0E -> 0x0F -> 0x10'),
+    (0x93, '0x3028', '载入配置档 0: [0x20000186]=0 (flash 0x6400/0x6440 -> 0x20000310)'),
+    (0x94, '0x304A', '载入配置档 1: [0x20000186]=1 (0x6480/0x64C0)'),
+    (0x95, '0x306C', '载入配置档 2: [0x20000186]=2 (0x6500/0x6540)'),
+    (0x96, '0x308E', '载入配置档 3: [0x20000186]=3 (0x6580/0x65C0)'),
+    (0x97, '0x2D04', '灯效模式循环 0x05 -> 0x07 -> 0x06'),
+    (0x98, '', '未实现 (镜像中无 CMP #0x98)'),
+    (0x99, '', '未实现'),
+    (0x9A, '', '未实现'),
+    (0x9B, '', '未实现'),
+    (0x9C, '0x28F2', '翻转 0x20000220 (本镜像中该标志无其它读者, 疑预留)'),
+    (0x9D, '0x2734', '翻转 0x2000015C: 0x3528 @0x3630 处 0xA2<->0xA3 (LAlt<->LGUI 互换)'),
+    (0x9E, '0x2762', '翻转 0x2000015D: 0x3528 @0x3656 处 0x39<->0xA0 (CapsLock<->左Ctrl 互换)'),
+    (0x9F, '', '未实现'),
+    (0xD0, '0x2D54', '灯效暂停/恢复: 仅 [0x200001FE]==0x13 时翻转 0x2000021F; 否则仅重渲染+存盘'),
+    (0xD1, '0x2790', 'Win 键锁定: 翻转 0x20000158 (0x3528@0x355C 据此屏蔽 0xA3/0xA7/0x65)'),
+    (0xD2, '0x3430', 'Fn+Space 长按恢复默认: 按下置 0x2000015B=0x1E, 主循环 0x4F0 递减归零后 BL 0x80CA'),
+    (0xD3, '0x29A6', '灯效模式全量循环 [0x20000203]=(x+1)%0x11; 从 flash 0x6003/0x6004 重载亮度/速度'),
+    (0xD4, '0x2FB2', '亮度 +1 (上限 5) -> BL 0x67D2 查表 0xAD12'),
+    (0xD5, '0x2FF8', '亮度 -1 (下限 0)'),
+    (0xD6, '0x2F6C', '动态速度 +1 (上限 5)'),
+    (0xD7, '0x2EE8', '动态速度 -1 (下限 1)'),
+    (0xD8, '0x2E88', '置 0x20000221=1: 灯效相位推进改走 0x20000410 的掩码/回绕算法'),
+    (0xD9, '0x2EA6', '清 0x20000221=0: 相位推进回到右移算法'),
+    (0xDA, '', '未实现'),
+    (0xDB, '', '未实现'),
+    (0xDC, '0x30B4', '直选灯效图案组 1: [0x2000021E]=1, [0x20000203]=0x11'),
+    (0xDD, '0x30F6', '直选图案组 2'),
+    (0xDE, '0x3138', '直选图案组 3'),
+    (0xDF, '0x317A', '直选图案组 4'),
+    (0xE0, '0x31BC', '直选灯效图案组 5 (与 0xDC..0xDF 合成 10 组, 见 0x74F8 表)'),
+    (0xE1, '0x31FE', '直选图案组 6'),
+    (0xE2, '0x3240', '直选图案组 7'),
+    (0xE3, '0x3282', '直选图案组 8'),
+    (0xE4, '0x32C4', '直选图案组 9'),
+    (0xE5, '0x3306', '直选图案组 0'),
+    (0xE6, '', '未实现 (镜像中无 CMP r0,#0xE6)'),
+    (0xE7, '0x2EC4', '播放当前配置档内置序列: [0x20000156]=1, [0x20000185]=0 -> 0x3B04'),
+    (0xE8, '0x2920', '[0x200001FF]==0 时翻转灯效冻结 [0x20000235]; 否则清档并 BL 0x66B2 重装载'),
+    (0xE9, '0x258C', '清连发参数: [0x2000018D]=0 且 [0x2000018E]=0 (关闭 Turbo)'),
+    (0xEA, '', '未实现'),
+    (0xEB, '', '未实现'),
+    (0xEC, '', '未实现'),
+    (0xED, '', '未实现'),
+    (0xEE, '', '未实现'),
+    (0xEF, '', '未实现'),
+    (0xF0, '', '未实现'),
+    (0xF1, '0x27EC/0x3452/0x536', '仅链路模式 1 生效: 长按置 [0x2000015B]=0x1E + [0x200001C5]=3; '
+                                   '倒计时归零 -> 系统键报告功能号 0x89'),
+    (0xF2, '0x2818', '切换链路模式 [0x200001D8] 0<->1: 存盘(0x813E) + 0x4CC4/0x4C36 + USB 重枚举 0x9C0/0x92C'),
+    (0xF3, '0x286E', '系统电源键: [0x20000180]={0x51,0x81} + [0x2000016D]=1 (Consumer 0x81 Power Down)'),
+    (0xF4, '0x289A', '同上, 功能号 0x82 (System Sleep)'),
+    (0xF5, '0x28C6', '同上, 功能号 0x83 (System Wake Up)'),
+    (0xF6, '0x2968', '清 [0x20000235]; [0x200001FF]+1 (>=10 归 1) + BL 0x66B2 + [0x2000015E]=1 落盘'),
+    (0xF7, '0x27BE', '翻转 [0x20000159] (镜像内无其它读者, 预留)'),
+    (0xF8, '0x25AE', '关闭连发首次延迟: [0x2000018D]=0'),
+    (0xF9, '0x25CC', '连发首次延迟 = 0xC8 (200 拍)'),
+    (0xFA, '0x25EA', '连发首次延迟 = 0x32 (50 拍)'),
+    (0xFB, '0x2608', '连发首次延迟 = 0x08 (8 拍)'),
+    (0xFC, '0x26BC', '关闭连发周期: [0x2000018E]=0'),
+    (0xFD, '0x26DA', '连发周期 = 0x08 拍'),
+    (0xFE, '0x26F8', '连发周期 = 0x04 拍'),
+    (0xFF, '0x2716', '连发周期 = 0x02 拍'),
+]
+
+
+def dump_vendor_codes():
+    print('\n厂商特殊码 0x90..0x9F / 0xD0..0xFF (主键处理链):')
+    prev = None
+    for c, at, sem in VENDOR_CODES:
+        if prev is not None and c - prev > 1:
+            print('  ----')
+        prev = c
+        print('  0x%02X %-11s %s' % (c, ('@' + at) if at else '-', sem))
+
+
+def dump_t3_tables(img):
+    n = img[KEY_TABLE_COUNT_PTR] | (img[KEY_TABLE_COUNT_PTR + 1] << 8)
+    print('扫描组表 0x%04X (16 项, 组 -> 键码):' % GROUP_TABLE)
+    for i in range(16):
+        v = img[GROUP_TABLE + i]
+        print('  [%2d] 0x%02X %s' % (i, v, code_name(v)))
+    print('\n默认键码表 0x%04X (槽数 %d, u16@0x%04X):' % (KEY_TABLE, n, KEY_TABLE_COUNT_PTR))
+    print('  slot   正常码       Fn 码')
+    for i in range(n):
+        lo = img[KEY_TABLE + i * 2]
+        hi = img[KEY_TABLE + i * 2 + 1]
+        print('  %3d   0x%02X %-10s 0x%02X %s'
+              % (i, lo, code_name(lo), hi, code_name(hi)))
+    print('\n消费者码表 0x%04X (32 x u16, 内部码 0xB0+idx -> HID Consumer):' % CONSUMER_TABLE)
+    for i in range(32):
+        u = img[CONSUMER_TABLE + i * 2] | (img[CONSUMER_TABLE + i * 2 + 1] << 8)
+        print('  0x%02X -> 0x%04X' % (0xB0 + i, u))
+    print('\n动作类型分派 switch8 (表 0x%04X, 基址 0x%04X):' % (ACTION_SWITCH_TABLE, ACTION_SWITCH_BASE))
+    for t in range(10):
+        off = img[ACTION_SWITCH_TABLE + t]
+        if t == 0:
+            print('  类型 0 -> (switch 前 CMP r0,#0 已处理)  %s' % dict((a, s) for a, _, s in ACTIONS)[t])
+            continue
+        print('  类型 %d -> 0x%04X  %s' % (t, ACTION_SWITCH_BASE + off * 2, dict((a, s) for a, _, s in ACTIONS)[t]))
+    dump_vendor_codes()
+
+
 # 0x5114 (上限闸) 与 0x5104 (设置读源) / 0x5068 (flash->应答缓冲 的拷贝器) 的调用点证据
 PHASE_EVIDENCE = {
     'guard': '0x5114: r2=report[8..9]; CMP r2,limit; BLE 继续, 否则清 state 返回 1 (拒绝)',
@@ -342,6 +509,9 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == 'dump':
         dump(img, int(sys.argv[2], 0), int(sys.argv[3], 0))
         return 0
+    if len(sys.argv) >= 2 and sys.argv[1] == 'keys':
+        dump_t3_tables(img)
+        return 0
     imm_hits = scan_cmp_imm(img)
     reg_hits = scan_cmp_reg(img)
     jt = scan_jump_table_bootstrap(img)
@@ -523,6 +693,112 @@ def main():
                 'confidence': '静态推断',
             },
             'cmd05': '0x5198 仅 MOVS r0,#1 后返回, 无任何副作用 => 04 05 是空操作 (代码实证)',
+            't3': {
+                'defaultKeyTable': {
+                    'addr': '0x%X' % KEY_TABLE,
+                    'entryBytes': 2,
+                    'count': img[KEY_TABLE_COUNT_PTR] | (img[KEY_TABLE_COUNT_PTR + 1] << 8),
+                    'layout': 'b0 = 正常码 (HID usage 或 0xA0..0xCF 内部码), b1 = Fn 码',
+                    'readers': ['0x3482 反向查槽 (低字节 == [0x2000013E])',
+                                '0x34C4/0x350A 正向取码 (槽 -> b1 -> [0x2000013E])'],
+                    'runtime': {
+                        'scanBitmap': '0x20000149 (18B, 144 bit, 0x8934 为位掩码表)',
+                        'currentCode': '0x2000013E',
+                        'pressFlag': '0x20000152',
+                        'boundCheck': 'u16@0x88E2 = %d' % (img[KEY_TABLE_COUNT_PTR] | (img[KEY_TABLE_COUNT_PTR + 1] << 8)),
+                    },
+                    'verdict': '默认键码是静态表 (按扫描槽排列), 但值域是厂商内部码而非纯 HID; '
+                               'T4 的"无静态默认表"结论需更正为"无 144 格线性 HID 表"',
+                    'confidence': '代码实证',
+                },
+                'groupTable': {
+                    'addr': '0x%X' % GROUP_TABLE,
+                    'count': 16,
+                    'note': '顶行扫描顺序: Esc/F4/F8/F12/F1/F5/F9/PrtScr/F3/F7/F11/Pause/F2/F6/F10/ScrollLock',
+                    'confidence': '代码实证',
+                },
+                'consumerMap': {
+                    'addr': '0x%X' % CONSUMER_TABLE,
+                    'count': 32,
+                    'mapping': '内部码 0xB0..0xCF -> HID Consumer usage (u16)',
+                    'user': '0x1DEE @0x1E62: (code-0xB0)*2 -> LDRH 表项 -> 槽 0x20000176 = {3, lo, hi}',
+                    'confidence': '代码实证',
+                },
+                'actionSwitch': {
+                    'func': '0x217C',
+                    'switchOn': '动作记录 byte0 (记录来自 0x9090 段, 经 0x8728 表索引)',
+                    'helper': '0x5FC0 = __ARM_common_switch8 (无界变体, 表前 1 字节 0xFE 使比较恒真)',
+                    'tableAddr': '0x%X' % ACTION_SWITCH_TABLE,
+                    'cases': [{'type': t, 'target': '0x%X' % tg, 'semantic': s} for t, tg, s in ACTIONS],
+                    'wireFormat': {
+                        '0x00': '默认 (无覆盖)',
+                        '0x01': '鼠标: b1=01 按键(02=b2 位) / b1=03 滚轮(b2=delta)',
+                        '0x02': '改键: b1=修饰位, b2=HID usage',
+                        '0x03': '多媒体: b1..b2 = Consumer usage (LE)',
+                        '0x06': '宏: b1=槽, b2=mode(0/1/2), b3=循环次数',
+                        '0x07': '连击: b1..b3 = 1..3 个 HID usage',
+                    },
+                    'wireFormatSource': 'app/main/protocol.js buildKeymap (抓包实测锚) 与固件 0x217C 分支交叉核对',
+                    'confidence': '代码实证 (0x217C 分支) / 实测 (线格式)',
+                },
+                'vendorCodes': {
+                    'handler': '主键处理链 (0x2B36..0x3100 为主; 0xD2 另有 0x3430 按下标志 + 0x4F0 主循环计时)',
+                    'codes': [{'code': '0x%02X' % c, 'at': at, 'semantic': sem} for c, at, sem in VENDOR_CODES],
+                    'notes': {
+                        'lightModeId': '[0x20000203]; 0x7BAC 按它 switch8 应用灯效, 0x813E 落盘 flash 0x6200',
+                        'lightApply': '0x7BAC: 清 0x2000021F, >0x11 时从 0x6201 取实际 id, 表 0x7BD0 分派到 0x79A0..0x7B14 各效果',
+                        'profileLoad': '0x241E: 档号 [0x20000186] 0..3 -> 从 flash 0x6400+档*0x80 各拷 2x64B 到 0x20000310',
+                        'unusedFlag9C': '[0x20000220] 仅 0x2904/0x290E/0x2916 三处自读写, 无其它读者 (不是 Win 锁定)',
+                        'swapAltWin': '[0x2000015C] 在 0x3630 把 0xA2<->0xA3 互换后再送 0x1DEE',
+                        'swapCapsCtrl': '[0x2000015D] 在 0x3656 把 0x39<->0xA0 互换后再送 0x1DEE',
+                        'winLock': '[0x20000158] 在 0x355C 屏蔽 0xA3(LGUI)/0xA7(RGUI)/0x65(App)',
+                        'brightness': '[0x20000219] 档 0..5; 0x67D2 用 0xAD12 表换算实际值',
+                        'speed': '[0x2000021B] 档 1..5; [0x2000021D] 为"已改需重绘"',
+                        'phaseFlag': '[0x20000221]: 0=右移推进 (0x6F50), 1=掩码/回绕推进 (0x6F30)',
+                        'resetDefaults': '0x80CA: 清 0x20000206/0x20000205/0x20000233, [0x200001FE]=0x14, [0x2000020A]=0x76C',
+                        'lightSubMode': '[0x200001FE]: 0x13 时 0xD0/0xDC..0xDF 才生效; 复位后置 0x14',
+                        'limitHint': '0x81D4: 亮度/速度到极限时置 0x2000020F=1 并清动画计时; 0x81F2 置 0x2000021F=1',
+                        'fnKey': '0xAF = Fn 键本身 (0x3600 置 [0x2000013A]=1 与 [0x20000151])',
+                        'turbo': '连发: 0xF8..0xFB 写 [0x2000018D]=首次延迟(0/0xC8/0x32/0x08), '
+                                 '0xFC..0xFF 写 [0x2000018E]=周期(0/0x08/0x04/0x02), 0xE9 同时清两者; '
+                                 '按下普通键时 0x1DEE@0x1EEC 把 [0x18D] 拷进倒计时 [0x2000018F] 并存键码 [0x2000013F]; '
+                                 '0x450@0x678 每 [0x20000004] 快拍递减, 归零后翻转按下/松开 [0x20000152] 并重装 [0x18E] + BL 0x3F8A 补发',
+                        'systemReport': '[0x20000180] 是 4B 系统键报告缓冲: 0xF3/F4/F5 与 0xF1 长按写 {0x51, 功能号} + [0x2000016D]=1; '
+                                        '0x430@主循环把 [0] 改 5 后 0x768(端点2, 4B) 发送, 返回 0 才清 [0x2000016D]; '
+                                        '0x768(ep,ptr,len) = USB 端点写 (1=6KRO 8B, 2=NKRO/系统, 返回 2=忙 4=参数错 5=缓冲不足)',
+                        'linkMode': '[0x200001D8] 链路模式 0/1, 持久化在 flash 0x6200 记录第 5 字节, 上电由 0x65C 回读; '
+                                    '0xF2 翻转并 0x813E 存盘 + 0x4CC4/0x4C36 重下发 + 0x9C0/0x92C USB 重枚举; '
+                                    '主循环 0x4D4 在 [0x200001DE] 倒计时归零时按模式重发配置; 0x690 按模式选 0x314/0x158',
+                        'saveDirty': '[0x2000015E] = "状态已改动待落盘"; 0x3624 检测后清零并 BL 0x813E 写 flash 0x6200; '
+                                     '0xD4..0xD7 (亮度/速度) 与 0xE8/0xF6 都会置位',
+                        'lightFreeze': '[0x20000235] 非 0 时 0x7E68 直接返回 (跳过灯效分档与 0x20000BFC 逐字节衰减)',
+                        'lightZoneTier': '0x66B2: switch([0x200001FF]) 装载 3 组 x 4 字节分区掩码 0x2000023F/243/247 (0x00/0xFF 组合); '
+                                         '0x7E68 再拷到 0x2000024B/24F/253; [0x200001FF] 由 0xF6 在 1..10 循环, 上电由 0x6866 从 flash 0x6206 回读',
+                        'stateRecord6200': '0x813E 打包 {A5, [0x203]灯效id, [0x21E]图案组, [0x219]亮度, [0x21B]速度, [0x1D8]链路模式, [0x1FF]档号} 8B 写 flash 0x6200',
+                        'slowTick': '[0x2000015B] 长按倒计时 (0x1E=30) 与 [0x2000018F] 连发倒计时同源: 慢拍 = 0x4EE 的 [0x200001D9] 计满 0x32; '
+                                    '手册"长按 3 秒" => 慢拍 ~100ms; 快拍 = [0x20000004] (0x6B0 周期任务计满 2)',
+                        'noReaderFlags': '[0x20000220] (0x9C) 与 [0x20000159] (0xF7) 在镜像内只有自读写, 无消费者',
+                    },
+                    'notImplemented': ['0x98', '0x99', '0x9A', '0x9B', '0x9F', '0xDA', '0xDB',
+                                       '0xE6', '0xEA', '0xEB', '0xEC', '0xED', '0xEE', '0xEF', '0xF0'],
+                    'manualMap': {
+                        'Fn+Win': '0xD1 Win 锁定',
+                        'Fn+Space(长按)': '0xD2 恢复默认',
+                        'Fn+↑ / Fn+↓': '0xD4 / 0xD5 亮度+/-',
+                        'Fn+→ / Fn+←': '0xD6 / 0xD7 速度+/-',
+                        'Fn+PgDn': '0xD3 灯效模式全量循环',
+                        'Fn+PrtScr': '0xD0 灯效暂停/恢复',
+                        'Fn+Alt': '0x9D Alt/Win 互换',
+                        'Fn+CapsLock': '0x9E Caps/Ctrl 互换',
+                        'Fn+Tab': '0xF2 链路模式切换 (存盘 + USB 重枚举); 手册称"默认/驱动加载模式切换"',
+                        'Fn+Esc': '0xE9 关闭连发 (清 [0x18D]/[0x18E]); 0xF1 长按发系统功能号 0x89',
+                        'Fn+F1..F4': '0xF8..0xFB 连发首次延迟 off/200/50/8',
+                        'Fn+F5..F8': '0xFC..0xFF 连发周期 off/8/4/2',
+                        '手册 Fn+F1..F7 = 媒体键': '与固件不符: 0xF8..0xFF 实为连发参数, 不产出 Consumer usage',
+                    },
+                    'confidence': '代码实证 (分支与写入目标) / 实测+手册 (功能命名)',
+                },
+            },
         },
     }
     with open(OUT, 'w', encoding='utf-8') as f:
