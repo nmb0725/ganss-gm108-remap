@@ -99,7 +99,7 @@ tag 与 `app/package.json` 里的版本号不一致时构建会直接失败 (防
 - **检测不到设备**: 关闭官方老配置软件后重插 USB。
 - **写入中止 (红字熔断)**: 拔插 USB, 确认键盘能正常打字后再重试; 反复失败请不要强行写入。熔断能大幅降低写坏键盘的风险, 但不能百分之百保证。
 - **键盘完全无反应 (灯全灭)**: 需开壳用 K3-BOOT 触点进入刷固件模式, 再用**官方**刷写工具重刷固件。具体步骤见应用内"帮助 / 救援"页。
-  - 官方刷写工具随本仓库提供: [`firmware/GM108_Keyboard_V1.16_0304_firmware.exe`](firmware/GM108_Keyboard_V1.16_0304_firmware.exe) (原版 OEM 工具, 版权归 GANSS / SONiX 所有; `firmware/` 内另有原包与固件提取分析产物, 仅供救援与研究)。**请另行备份该 exe。**
+  - 官方刷写工具随本仓库提供: [`firmware/GM108_Keyboard_V1.16_0304_firmware.exe`](firmware/GM108_Keyboard_V1.16_0304_firmware.exe) (原版 OEM 工具, 版权归 GANSS / SONiX 所有; `firmware/extracted/` 内另有固件提取分析产物, 仅供救援与研究; 22 MB 原厂老软件安装包不随仓库分发)。**请另行备份该 exe。**
   - ⚠️ 严禁用第三方烧录器直接刷 `.bin`, 官方刷写含传输加密, 第三方刷入会变砖。
 
 ### 许可
@@ -183,7 +183,7 @@ The keyboard uses a SONiX SN32F240B (ARM Cortex-M0). Configuration is written vi
 - **Device not detected**: close the legacy GANSS software, then replug USB.
 - **Write aborted (red circuit-breaker message)**: replug USB, confirm the keyboard types normally, then retry. Don't force repeated writes. The circuit-breaker greatly reduces the risk of a bad write but cannot guarantee it.
 - **Keyboard completely dead (all lights off)**: open the case, enter bootloader mode via the K3-BOOT test point, then reflash with the **official** tool. See the in-app Help / Recovery page.
-  - The official flashing tool ships with this repository: [`firmware/GM108_Keyboard_V1.16_0304_firmware.exe`](firmware/GM108_Keyboard_V1.16_0304_firmware.exe) (unmodified OEM tool; copyright GANSS / SONiX). Back it up separately.
+  - The official flashing tool ships with this repository: [`firmware/GM108_Keyboard_V1.16_0304_firmware.exe`](firmware/GM108_Keyboard_V1.16_0304_firmware.exe) (unmodified OEM tool; copyright GANSS / SONiX; `firmware/extracted/` also includes extracted firmware images for research, while the 22 MB legacy Windows installer is excluded from Git). Back it up separately.
   - ⚠️ Never flash a `.bin` with a third-party programmer; the official flash uses transfer encryption and third-party flashing will brick the board.
 
 ### License

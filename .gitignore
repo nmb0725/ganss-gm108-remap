@@ -4,8 +4,11 @@ app/node_modules/
 app/dist/
 probe/node_modules/
 
-# 固件与官方工具: 已随仓库发布(K3-BOOT 救援必需, 原版官方 OEM 工具, 版权归 GANSS/SONiX)
-# firmware/
+# 固件与官方工具: 仅保留 1.9MB K3-BOOT 救砖刷写器与已提取的固件镜像 (原版 OEM 工具, 版权归 GANSS/SONiX);
+# 22MB 老软件安装包与解压中间目录只留本机, 不入库
+firmware/GM108 Keyboard V1.01.000n.exe
+firmware/_pe/
+firmware/extracted/*_trimmed.bin
 
 # 抓包日志与逆向中间产物 / capture logs & RE artifacts
 *.log
