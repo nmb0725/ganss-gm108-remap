@@ -979,11 +979,86 @@
    "confidence": "代码实证(结构) / 静态推断(语义)"
   },
   "supportsHostOffsetRead": false,
-  "readbackReason": "全部分支只使用固定目标常量 (0x930F/0x97BC/0xA3FC/0x90BC); 报文里唯一的可变数值是 [8..9] 块数, 没有任何由主机指定地址/偏移的字段",
-  "readbackResidualRisk": [
-   "GET_REPORT (EP0 IN) 路径尚未定位: 观测到的”回显上次 SET”与”应答缓冲即收报缓冲”一致 (静态推断)",
-   "F0/F1/F2/F3 与 0xE0 四个未公开命令的 BL 目标尚未展开"
-  ],
+  "readback": {
+   "verdict": true,
+   "how": "第二相位 (0x530E) 为每个段提供成对命令: 偶数/奇数中的读命令把固定 flash 基址 + 主机块数交给 0x5104, 由 0x5068 把该段内容拷进应答缓冲 0x200002AC",
+   "readCommands": {
+    "0x05": {
+     "flashBase": "0x9000",
+     "lenExpr": "cnt+1",
+     "mode": 1
+    },
+    "0x10": {
+     "flashBase": "0x90C0",
+     "lenExpr": "cnt+1",
+     "mode": 1
+    },
+    "0x12": {
+     "flashBase": "0x9340",
+     "lenExpr": "cnt+1",
+     "mode": 1
+    },
+    "0x14": {
+     "flashBase": "0x97C0",
+     "lenExpr": "cnt+1",
+     "mode": 1
+    },
+    "0x16": {
+     "flashBase": "0x9080",
+     "lenExpr": "cnt+1",
+     "mode": 1
+    }
+   },
+   "writeCommands": {
+    "0x11": {
+     "flashBase": "0x90C0",
+     "lenExpr": "cnt",
+     "mode": 2
+    },
+    "0x13": {
+     "flashBase": "0x9340",
+     "lenExpr": "cnt",
+     "mode": 2
+    },
+    "0x15": {
+     "flashBase": "0x97C0",
+     "lenExpr": "cnt",
+     "mode": 2
+    },
+    "0x17": {
+     "flashBase": "0x9080",
+     "lenExpr": "cnt",
+     "mode": 2
+    }
+   },
+   "limits": {
+    "0x05": "0x2",
+    "0x10": "0xA",
+    "0x11": "0xA",
+    "0x12": "0x14",
+    "0x13": "0x14",
+    "0x14": "0x30",
+    "0x15": "0x31",
+    "0x16": "0x1",
+    "0x17": "0x1"
+   },
+   "hostOffsetControl": "none (基址固定, 主机只能给块数)",
+   "confidence": "代码实证 (结构) / 静态推断 (长度单位与模式语义)",
+   "note": "此前\"无回读\"结论被推翻: 旧结论只看第一相位写路径, 漏了第二相位的成对读命令"
+  },
+  "macroCapacitySignal": {
+   "flashBase": "0x97C0",
+   "readLimitBlocks": "0x30",
+   "writeLimitBlocks": "0x31",
+   "note": "宏区上限远高于当前工具自限的 17 块, 待实机复验后再放开",
+   "confidence": "代码实证 (常量) / 静态推断 (单位)"
+  },
+  "phaseEvidence": {
+   "guard": "0x5114: r2=report[8..9]; CMP r2,limit; BLE 继续, 否则清 state 返回 1 (拒绝)",
+   "setSrc": "0x5104(r0=flashBase, r1=len, r2=mode): [0x200001F0]=r0, [0x200001F8]=r1, [0x200001E8]=r2",
+   "reader": "0x5068: 每轮 r0=*(u32*)([0x200001F0]+i*4); report[i..i+3]=4 字节; 校验和累加; i 到 0x40 换块",
+   "base": "0x9080/0x90C0/0x9000/0x9340/0x97C0 均为 flash 地址 (0x4FD4 处直接与 0x9080 比较可证)"
+  },
   "cmd05": "0x5198 仅 MOVS r0,#1 后返回, 无任何副作用 => 04 05 是空操作 (代码实证)"
  }
 }

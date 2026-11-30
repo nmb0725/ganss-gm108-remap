@@ -119,6 +119,51 @@ DISPATCH = [
 # handler 里传给 section_write 的固定目标常量 (从 LDR 文字池解出)
 HANDLER_TARGET = {0x11: 0x930F, 0x13: 0x97BC, 0x15: 0xA3FC, 0x17: 0x90BC}
 
+# 第二相位 switch (0x530E, switch on r5=cmd) 解出的每命令参数:
+#   (cmd, 上限类型参数, flash 基址, 长度取值, 模式 r2, 是否清 pending 位)
+#   长度 "cnt+1" = 主机块数+1 (含段头), "cnt" = 仅数据块; 模式 1 = 读, 2 = 写
+SECOND_PHASE = [
+    (0x05, 0x02, 0x9000, 'cnt+1', 1, False),
+    (0x10, 0x0A, 0x90C0, 'cnt+1', 1, False),
+    (0x11, 0x0A, 0x90C0, 'cnt', 2, True),
+    (0x12, 0x14, 0x9340, 'cnt+1', 1, False),
+    (0x13, 0x14, 0x9340, 'cnt', 2, True),
+    (0x14, 0x30, 0x97C0, 'cnt+1', 1, False),
+    (0x15, 0x31, 0x97C0, 'cnt', 2, True),
+    (0x16, 0x01, 0x9080, 'cnt+1', 1, False),
+    (0x17, 0x01, 0x9080, 'cnt', 2, True),
+]
+
+# 0x5114 (上限闸) 与 0x5104 (设置读源) / 0x5068 (flash->应答缓冲 的拷贝器) 的调用点证据
+PHASE_EVIDENCE = {
+    'guard': '0x5114: r2=report[8..9]; CMP r2,limit; BLE 继续, 否则清 state 返回 1 (拒绝)',
+    'setSrc': '0x5104(r0=flashBase, r1=len, r2=mode): [0x200001F0]=r0, [0x200001F8]=r1, [0x200001E8]=r2',
+    'reader': '0x5068: 每轮 r0=*(u32*)([0x200001F0]+i*4); report[i..i+3]=4 字节; 校验和累加; i 到 0x40 换块',
+    'base': '0x9080/0x90C0/0x9000/0x9340/0x97C0 均为 flash 地址 (0x4FD4 处直接与 0x9080 比较可证)',
+}
+
+
+def find_literal_refs(img, value):
+    """找出所有 'LDR Rt,[PC,#imm8*4]' 且文字池值 == value 的指令地址."""
+    pool = {}
+    for a in range(CODE_LO, CODE_HI - 3, 4):
+        if struct_u32(img, a) == value:
+            pool.setdefault(a, []).append(a)
+    hits = []
+    for a in range(CODE_LO, CODE_HI - 1, 2):
+        w = u16(img, a)
+        if (w & 0xF800) != 0x4800:
+            continue
+        base = (a + 4) & ~3
+        tgt = base + (w & 0xFF) * 4
+        if tgt in pool:
+            hits.append((a, tgt))
+    return hits
+
+
+def struct_u32(img, a):
+    return img[a] | (img[a + 1] << 8) | (img[a + 2] << 16) | (img[a + 3] << 24)
+
 
 def verify_dispatch(img):
     """逐条自校: CMP 位置必须真是指令 CMP r4,#cmd, 否则说明解错了分支."""
@@ -150,8 +195,130 @@ def cluster(hits):
     return [(g[0] - WINDOW, g[0], g[1]) for g in groups]
 
 
+def annotate(img, a):
+    """ARMv6-M Thumb-1 16-bit 解码 (覆盖全部分支/访存/数据处理格式) + BL."""
+    w = u16(img, a)
+    r = lambda x: 'r%d' % x
+    if (w & 0xF800) == 0x0000:
+        return 'LSLS %s,%s,#%d' % (r(w & 7), r((w >> 3) & 7), (w >> 6) & 0x1F)
+    if (w & 0xF800) == 0x0800:
+        return 'LSRS %s,%s,#%d' % (r(w & 7), r((w >> 3) & 7), (w >> 6) & 0x1F)
+    if (w & 0xF800) == 0x1000:
+        return 'ASRS %s,%s,#%d' % (r(w & 7), r((w >> 3) & 7), (w >> 6) & 0x1F)
+    if (w & 0xFE00) in (0x1800, 0x1A00):
+        op = 'ADDS' if (w & 0xFE00) == 0x1800 else 'SUBS'
+        return '%s %s,%s,%s' % (op, r(w & 7), r((w >> 3) & 7), r((w >> 6) & 7))
+    if (w & 0xFE00) in (0x1C00, 0x1E00):
+        op = 'ADDS' if (w & 0xFE00) == 0x1C00 else 'SUBS'
+        return '%s %s,%s,#%d' % (op, r(w & 7), r((w >> 3) & 7), (w >> 6) & 7)
+    if (w & 0xE000) == 0x2000:
+        op = ['MOVS', 'CMP', 'ADDS', 'SUBS'][(w >> 11) & 3]
+        return '%s %s,#0x%02X' % (op, r((w >> 8) & 7), w & 0xFF)
+    if (w & 0xFC00) == 0x4000:
+        op = ['ANDS', 'EORS', 'LSLS', 'LSRS', 'ASRS', 'ADCS', 'SBCS', 'RORS',
+              'TST', 'RSBS', 'CMP', 'CMN', 'ORRS', 'MULS', 'BICS', 'MVNS'][(w >> 6) & 0xF]
+        return '%s %s,%s' % (op, r(w & 7), r((w >> 3) & 7))
+    if (w & 0xFC00) == 0x4400:
+        op = (w >> 8) & 3
+        rd = (w & 7) | ((w >> 4) & 8)
+        rm = (w >> 3) & 0xF
+        if op == 3:
+            return 'BLX/BX %s' % r(rm)
+        return '%s %s,%s' % (['ADD', 'CMP', 'MOV'][op], r(rd), r(rm))
+    if (w & 0xF800) == 0x4800:
+        base = (a + 4) & ~3
+        tgt = base + (w & 0xFF) * 4
+        return 'LDR r%d,[pc,#%d] -> [0x%X] = 0x%08X' % (
+            (w >> 8) & 7, (w & 0xFF) * 4, tgt, struct_u32(img, tgt))
+    if (w & 0xFE00) in (0x5000, 0x5200, 0x5400, 0x5600, 0x5800, 0x5A00, 0x5C00, 0x5E00):
+        op = {0x5000: 'STR', 0x5200: 'STRH', 0x5400: 'STRB', 0x5600: 'LDRSB',
+              0x5800: 'LDR', 0x5A00: 'LDRH', 0x5C00: 'LDRB', 0x5E00: 'LDRSH'}[w & 0xFE00]
+        return '%s %s,[%s,%s]' % (op, r(w & 7), r((w >> 3) & 7), r((w >> 6) & 7))
+    if (w & 0xF800) in (0x6000, 0x6800, 0x7000, 0x7800, 0x8000, 0x8800):
+        op = {0x6000: 'STR', 0x6800: 'LDR', 0x7000: 'STRB',
+              0x7800: 'LDRB', 0x8000: 'STRH', 0x8800: 'LDRH'}[w & 0xF800]
+        return '%s %s,[%s,#0x%X]' % (op, r(w & 7), r((w >> 3) & 7), (w >> 6) & 0x1F)
+    if (w & 0xF000) in (0x9000, 0x9800):
+        return '%s %s,[sp,#0x%X]' % ('STR' if (w & 0xF000) == 0x9000 else 'LDR',
+                                     r((w >> 8) & 7), (w & 0xFF) * 4)
+    if (w & 0xF000) == 0xA000:
+        if w & 0x0800:
+            return 'ADD %s,sp,#0x%X' % (r((w >> 8) & 7), (w & 0xFF) * 4)
+        return 'ADR %s,0x%X' % (r((w >> 8) & 7), ((a + 4) & ~3) + (w & 0xFF) * 4)
+    if (w & 0xFF00) == 0xB000:
+        return '%s sp,#0x%X' % ('SUB' if w & 0x80 else 'ADD', (w & 0x7F) * 4)
+    if (w & 0xFE00) == 0xB400:
+        ls = [r(i) for i in range(8) if w & (1 << i)]
+        if w & 0x100:
+            ls.append('lr')
+        return 'PUSH {%s}' % ','.join(ls)
+    if (w & 0xFE00) == 0xBC00:
+        ls = [r(i) for i in range(8) if w & (1 << i)]
+        if w & 0x100:
+            ls.append('pc')
+        return 'POP {%s}' % ','.join(ls)
+    if (w & 0xFF00) == 0xB200:
+        op = {0xB200: 'SXTH', 0xB240: 'SXTB', 0xB280: 'UXTH', 0xB2C0: 'UXTB',
+              0xBA00: 'REV', 0xBA40: 'REV16', 0xBAC0: 'REVSH'}.get(w & 0xFFC0)
+        return '%s %s,%s' % (op, r(w & 7), r((w >> 3) & 7)) if op else ''
+    if (w & 0xF500) == 0xB100:
+        i = (w >> 3) & 0x1F
+        off = (i | (0x20 if w & 0x20 else 0))
+        off = off - 0x40 if w & 0x20 else off
+        return '%s %s,0x%X' % ('CBNZ' if w & 0x800 else 'CBZ', r(w & 7), (a + 4 + off * 2) & 0xFFFFFFFF)
+    if (w & 0xFF00) == 0xBE00:
+        return 'BKPT #0x%02X' % (w & 0xFF)
+    if (w & 0xFF00) == 0xBF00:
+        return 'NOP/IT'
+    if (w & 0xF000) in (0xC000, 0xC800):
+        return '%s %s!,{%s}' % ('STMIA' if (w & 0xF000) == 0xC000 else 'LDMIA',
+                                r((w >> 8) & 7), ','.join(r(i) for i in range(8) if w & (1 << i)))
+    if (w & 0xF000) == 0xD000:
+        cond = ['EQ', 'NE', 'CS', 'CC', 'MI', 'PL', 'VS', 'VC', 'HI', 'LS', 'GE', 'LT', 'GT', 'LE', 'AL', 'XX'][(w >> 8) & 0xF]
+        imm = w & 0xFF
+        if imm > 0x7F:
+            imm -= 0x100
+        return 'B%s 0x%X' % (cond, (a + 4 + imm * 2) & 0xFFFFFFFF)
+    if (w & 0xFF00) == 0xDF00:
+        return 'SVC #0x%02X' % (w & 0xFF)
+    if (w & 0xF800) == 0xE000:
+        imm = w & 0x7FF
+        if imm > 0x3FF:
+            imm -= 0x800
+        return 'B 0x%X' % ((a + 4 + imm * 2) & 0xFFFFFFFF)
+    if (w & 0xF800) == 0xF000:
+        t = decode_bl(img, a)
+        return 'BL 0x%X' % t if t is not None else 'BL?'
+    return 'UNDEF 0x%04X' % w
+
+
+def dump(img, lo, hi):
+    a = lo
+    while a < hi:
+        w = u16(img, a)
+        if (w & 0xF800) == 0xF000 and decode_bl(img, a) is not None:
+            print('0x%04X: %02X %02X %02X %02X   %-22s' % (a, img[a], img[a + 1], img[a + 2], img[a + 3],
+                                                          annotate(img, a)))
+            a += 4
+        else:
+            print('0x%04X: %02X %02X         %-22s' % (a, img[a], img[a + 1], annotate(img, a)))
+            a += 2
+
+
 def main():
     img = open(BIN, 'rb').read()
+    if len(sys.argv) >= 3 and sys.argv[1] == 'xref':
+        val = int(sys.argv[2], 0)
+        print('literal-ref sites for 0x%08X:' % val)
+        for a, p in find_literal_refs(img, val):
+            ctx = ' | '.join(annotate(img, x) for x in range(max(0, a - 6), a + 8, 2))
+            print('  @0x%X  ...%s' % (a, ctx))
+        calls = scan_calls(img)
+        print('BL callers of 0x%X: %s' % (val, ', '.join('0x%X' % c for c in calls.get(val, [])) or 'none'))
+        return 0
+    if len(sys.argv) >= 4 and sys.argv[1] == 'dump':
+        dump(img, int(sys.argv[2], 0), int(sys.argv[3], 0))
+        return 0
     imm_hits = scan_cmp_imm(img)
     reg_hits = scan_cmp_reg(img)
     jt = scan_jump_table_bootstrap(img)
@@ -193,6 +360,24 @@ def main():
     print('自校结果: ' + ('全部一致' if not bad else '%d 条不一致' % bad))
     print('\nhandler 固定目标常量: ' + ', '.join(
         '%02X->0x%X' % (c, a) for c, a in sorted(HANDLER_TARGET.items())))
+
+    # --- handler 内的 BL 目标 (F0/AB 等) ---
+    print('\nhandler 区 (0x513E..0x5228) 内的 BL:')
+    for t in sorted(calls):
+        for c in calls[t]:
+            if 0x513E <= c < 0x5228:
+                print('  0x%X -> 0x%X' % (c, t))
+
+    # --- 报文缓冲 (0x200002AC 及其 +1) 的引用点 ---
+    print('\n引用报文缓冲 0x200002AC 的 LDR 指令:')
+    for a, p in find_literal_refs(img, 0x200002AC):
+        print('  @0x%X  (pool 0x%X)' % (a, p))
+    print('\n引用 0x200002AD (命令字) 的 LDR 指令:')
+    for a, p in find_literal_refs(img, 0x200002AD):
+        print('  @0x%X  (pool 0x%X)' % (a, p))
+
+    # --- 状态机 0x547C 的调用点 ---
+    print('\n会话状态机 0x547C 调用点: ' + ', '.join('0x%X' % c for c in calls.get(0x547C, [])))
 
     payload = {
         'firmwareSha256': hashlib.sha256(img).hexdigest(),
@@ -244,12 +429,28 @@ def main():
                 'confidence': '代码实证(结构) / 静态推断(语义)',
             },
             'supportsHostOffsetRead': False,
-            'readbackReason': ('全部分支只使用固定目标常量 (0x930F/0x97BC/0xA3FC/0x90BC); '
-                               '报文里唯一的可变数值是 [8..9] 块数, 没有任何由主机指定地址/偏移的字段'),
-            'readbackResidualRisk': [
-                'GET_REPORT (EP0 IN) 路径尚未定位: 观测到的”回显上次 SET”与”应答缓冲即收报缓冲”一致 (静态推断)',
-                'F0/F1/F2/F3 与 0xE0 四个未公开命令的 BL 目标尚未展开',
-            ],
+            'readback': {
+                'verdict': True,
+                'how': ('第二相位 (0x530E) 为每个段提供成对命令: 偶数/奇数中的读命令把'
+                        '固定 flash 基址 + 主机块数交给 0x5104, 由 0x5068 把该段内容拷进应答缓冲 0x200002AC'),
+                'readCommands': {('0x%02X' % c): {
+                    'flashBase': '0x%X' % b, 'lenExpr': ln, 'mode': m,
+                } for c, _, b, ln, m, _ in SECOND_PHASE if m == 1},
+                'writeCommands': {('0x%02X' % c): {
+                    'flashBase': '0x%X' % b, 'lenExpr': ln, 'mode': m,
+                } for c, _, b, ln, m, _ in SECOND_PHASE if m == 2},
+                'limits': {('0x%02X' % c): '0x%X' % lim for c, lim, _, _, _, _ in SECOND_PHASE},
+                'hostOffsetControl': 'none (基址固定, 主机只能给块数)',
+                'confidence': '代码实证 (结构) / 静态推断 (长度单位与模式语义)',
+                'note': '此前"无回读"结论被推翻: 旧结论只看第一相位写路径, 漏了第二相位的成对读命令',
+            },
+            'macroCapacitySignal': {
+                'flashBase': '0x97C0',
+                'readLimitBlocks': '0x30', 'writeLimitBlocks': '0x31',
+                'note': '宏区上限远高于当前工具自限的 17 块, 待实机复验后再放开',
+                'confidence': '代码实证 (常量) / 静态推断 (单位)',
+            },
+            'phaseEvidence': PHASE_EVIDENCE,
             'cmd05': '0x5198 仅 MOVS r0,#1 后返回, 无任何副作用 => 04 05 是空操作 (代码实证)',
         },
     }
