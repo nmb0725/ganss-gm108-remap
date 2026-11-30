@@ -45,7 +45,27 @@ function fakeTransport(getImpl) {
   return t;
 }
 const NO_SLEEP = { sleep: async () => {} };
-const healthyReply = t => { const last = t.sent[t.sent.length - 1]; const r = Buffer.alloc(65); r[1] = last[1]; r[2] = last[2]; r[4] = 1; return [...r]; };
+const healthyReply = t => {
+  const last = t.sent[t.sent.length - 1];
+  const r = Buffer.alloc(65);
+  r[1] = last[1]; r[2] = last[2]; r[4] = 1;
+  if (last[2] === 0x02) {
+    let hi = -1;
+    for (let i = t.sent.length - 2; i >= 0; i--) {
+      const b1 = t.sent[i][1], b2 = t.sent[i][2];
+      if (b1 === 0x04 && (b2 === 0x11 || b2 === 0x15 || b2 === 0x17)) { hi = i; break; }
+      if (b1 === 0x04 && b2 === 0xab) break;
+    }
+    if (hi >= 0) {
+      let sum = 0;
+      for (let i = hi + 1; i < t.sent.length - 1; i++) {
+        for (let k = 1; k < t.sent[i].length; k++) sum = (sum + t.sent[i][k]) >>> 0;
+      }
+      r.writeUInt32LE(sum >>> 0, 5);
+    }
+  }
+  return [...r];
+};
 
 test('#2 设备只回显 SET 内容时, 写会话必须在 preflight 熔断', async () => {
   const t = fakeTransport(t => [...t.sent[t.sent.length - 1]]);

@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('api', {
   importProfile: () => ipcRenderer.invoke('cfg:import'),
 
   applyConfig: (cfg, opts) => ipcRenderer.invoke('keymap:apply', cfg, opts || {}),
+  readFromKeyboard: () => ipcRenderer.invoke('keymap:read'),
   onApplyPending: subscribe('apply:pending', () => []),
 
   listMacros: () => ipcRenderer.invoke('macro:list'),

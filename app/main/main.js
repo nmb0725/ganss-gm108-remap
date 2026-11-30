@@ -20,7 +20,7 @@ const {
   exportMacroLibraryText, importMacroLibraryText,
   exportBundleText, importBundleText, mergeMacros
 } = require('./config-store');
-const { buildKeymap, buildMacroSegments, MACRO_POOL_BYTES, MAX_DELAY_MS } = require('./protocol');
+const { buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, MACRO_POOL_BYTES, MAX_DELAY_MS } = require('./protocol');
 const { parseGkdb } = require('./gkdb-importer');
 const { createWorkerRunner } = require('./worker-runner');
 const { readAppliedDoc, writeAppliedDoc, markUnknown, planApply, appliedAfter } = require('./apply-service');
@@ -390,6 +390,62 @@ ipcMain.handle('keymap:apply', async (_e, cfg, opts = {}) => {
     }
     if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck, unknown: !!(doc && doc.unknown), warn };
     return { ok: true, changed: plan.changed, macros: !!macroSeg, full: plan.full, warn };
+  } finally {
+    applying = false;
+    watcher.resume();
+  }
+});
+
+// ---- 只读回读 (04 10 键位 + 04 14 宏库, 带 32-bit 校验和验证) ----
+ipcMain.handle('keymap:read', async () => {
+  if (applying) return { ok: false, error: '已有下发或读取在进行' };
+  if (suspectDeviceBusy) return { ok: false, error: '上次操作超时, 键盘可能仍被占用。请拔插键盘后再试' };
+  const s = await findGm108();
+  if (s.mode === 'boot') return { ok: false, error: '键盘处于 BOOT 救援模式, 无法读取' };
+  if (!s.present) return { ok: false, error: '未检测到键盘' };
+  applying = true;
+  watcher.pause();
+  try {
+    const r = await runHidWorker('read', s.path, {}, 35000);
+    if (r.stuck) { suspectDeviceBusy = true; sawUnplugSinceSuspect = false; }
+    if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck };
+    const km = decodeKeymap(Buffer.from(r.result.keymapHex, 'hex'));
+    const mac = decodeMacroSegment(Buffer.from(r.result.macroHex, 'hex'));
+    let localBySlot = new Map();
+    try {
+      for (const m of macroStore.load()) localBySlot.set(m.slot, m);
+    } catch {}
+    const macros = mac.macros.map(m => {
+      const local = localBySlot.get(m.slot);
+      const sameSteps = local && JSON.stringify(local.steps) === JSON.stringify(m.steps);
+      return sameSteps ? { ...m, name: local.name } : m;
+    });
+    const config = { schema: 1, name: '键盘当前配置', overrides: km.overrides };
+    let warn = null;
+    try {
+      macroStore.save(macros);
+    } catch (e) {
+      warn = '读取成功但本地宏库保存失败: ' + e.message;
+    }
+    try {
+      writeAppliedDoc(appliedFile, { at: Date.now(), config, macros });
+    } catch (e) {
+      warn = (warn ? warn + '；' : '') + '本地状态文件更新失败: ' + e.message;
+    }
+    return {
+      ok: true,
+      config,
+      macros,
+      hasTrailer: km.hasTrailer,
+      macroHasTrailer: mac.hasTrailer,
+      unknownCells: km.unknownCells,
+      warnings: mac.warnings,
+      keymapChecksum: r.result.keymapChecksum,
+      macroChecksum: r.result.macroChecksum,
+      warn
+    };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
   } finally {
     applying = false;
     watcher.resume();

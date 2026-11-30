@@ -112,17 +112,66 @@ test('格号越界拒绝', () => {
 
 // ---- FakeDev: 模拟设备 (healthy/noresp/garbage/halfdead) ----
 class FakeDev {
-  constructor(mode = 'healthy') { this.mode = mode; this.sent = []; this.closed = false; }
-  set(b) { this.sent.push(Buffer.from(b)); }
+  constructor(mode = 'healthy') {
+    this.mode = mode;
+    this.sent = [];
+    this.closed = false;
+    this.inWrite = false;
+    this.needHeaderEcho = false;
+    this.readQueue = [];
+    this.pendingSum = 0;
+    this.badChecksum = false;
+    this.badChecksumOnce = false;
+    this.keymapFlash = Buffer.from(GOLDEN_DEFAULT.blocks.join(''), 'hex');
+    this.macroFlash = Buffer.alloc(P.MACRO_MAX_BLOCKS * 64);
+  }
+  set(b) {
+    const buf = Buffer.from(b);
+    this.sent.push(buf);
+    if (buf[0] === 0x04 && buf[1] === 0xab) {
+      this.inWrite = false;
+      this.needHeaderEcho = false;
+      this.readQueue = [];
+      this.pendingSum = 0;
+    } else if (buf[0] === 0x04 && (buf[1] === 0x11 || buf[1] === 0x15 || buf[1] === 0x17)) {
+      this.inWrite = true;
+      this.pendingSum = 0;
+    } else if (buf[0] === 0x04 && (buf[1] === 0x10 || buf[1] === 0x14)) {
+      const cnt = buf[8];
+      const src = buf[1] === 0x10 ? this.keymapFlash : this.macroFlash;
+      this.readQueue = [];
+      for (let i = 0; i < cnt; i++) this.readQueue.push(Buffer.from(src.subarray(i * 64, (i + 1) * 64)));
+      this.pendingSum = P.sumBytes32(this.readQueue);
+      // 固件实测确认: 读命令后立即装载块 0, 无头回显
+      this.needHeaderEcho = false;
+      this.inWrite = true;
+    } else if (this.inWrite && !(buf[0] === 0x04 && buf[1] === 0x02)) {
+      for (let i = 0; i < buf.length; i++) this.pendingSum = (this.pendingSum + buf[i]) >>> 0;
+    }
+  }
   get() {
     const last = this.sent[this.sent.length - 1];
     if (this.mode === 'noresp') return null;
     if (this.mode === 'garbage') return Buffer.alloc(65);
     const alive = this.mode === 'halfdead' ? 0 : 1;
+    if (!this.needHeaderEcho && this.readQueue.length > 0 && !(last[0] === 0x04 && last[1] === 0x02)) {
+      return Buffer.concat([Buffer.from([0x00]), this.readQueue.shift()]);
+    }
+    this.needHeaderEcho = false;
     const r = Buffer.alloc(65);
     r[1] = last[0]; r[2] = last[1]; r[4] = alive;
-    if (last[1] === 0x11) r[9] = 10;
-    if (last[1] === 0x02) { r[5] = 0x5c; r[6] = 0x03; }
+    if (last[1] === 0x11 || last[1] === 0x10) r[9] = 10;
+    if (last[1] === 0x02) {
+      if (this.inWrite) {
+        const failOnce = this.badChecksumOnce;
+        if (this.badChecksumOnce) this.badChecksumOnce = false;
+        const csum = (this.badChecksum || failOnce) ? ((this.pendingSum ^ 1) >>> 0) : this.pendingSum;
+        r.writeUInt32LE(csum >>> 0, 5);
+        this.inWrite = false;
+      } else {
+        r[5] = 0x5c; r[6] = 0x03;
+      }
+    }
     return r;
   }
   close() { this.closed = true; }
@@ -260,11 +309,18 @@ test('宏库段: cap_m_size.log 12 个状态 (9..17 块, 槽号不连续, 连续
   }
 });
 
-test('宏段块数 = ceil(数据末尾/64)+1; 超过实测上限拒绝', () => {
+test('宏段块数 = ceil(数据末尾/64)+1; 扩容至 48 块且超上限拒绝', () => {
   assert.strictEqual(P.macroBlocksFor(576), 10); // 边界: 恰好 64 的倍数 (cap_m_size.log)
   assert.strictEqual(P.macroBlocksFor(760), 13);
   assert.strictEqual(P.macroBlocksFor(1016), 17);
-  assert.throws(() => P.buildMacroSegments([{ slot: 0, steps: Array(80).fill(S(4, 1, 100)) }]), /溢出/);
+  assert.strictEqual(P.macroBlocksFor(2944), 47);
+  assert.strictEqual(P.MACRO_MAX_BLOCKS, 48);
+  assert.strictEqual(P.MACRO_WRITE_MAX_BLOCKS, 47);
+  assert.strictEqual(P.MACRO_POOL_BYTES, 2544);
+  const okBig = P.buildMacroSegments([{ slot: 0, steps: Array(317).fill(S(4, 1, 100)) }]);
+  assert.strictEqual(okBig.blocks, 47);                        // 数据末尾 2944 -> 47 块
+  assert.ok(okBig.blocks <= P.MACRO_WRITE_MAX_BLOCKS);
+  assert.throws(() => P.buildMacroSegments([{ slot: 0, steps: Array(318).fill(S(4, 1, 100)) }]), /溢出/);
 });
 
 test('宏段头包与金样一致 (15: 13块, 17: 1块)', () => {
@@ -310,7 +366,7 @@ test('宏库构建校验: 槽号/步骤/间隔/溢出 拒绝', () => {
   assert.throws(() => P.buildMacroSegments([{ slot: 2, steps: [] }]), /没有步骤/);
   assert.throws(() => P.buildMacroSegments([{ slot: 2, steps: [S(0, 1, 0)] }]), /键无效/);
   assert.throws(() => P.buildMacroSegments([{ slot: 2, steps: [S(4, 1, 1000000000)] }]), /间隔无效/);
-  const big = [{ slot: 0, steps: Array(80).fill(S(4, 1, 100)) }];
+  const big = [{ slot: 0, steps: Array(330).fill(S(4, 1, 100)) }];
   assert.throws(() => P.buildMacroSegments(big), /溢出/);
 });
 
@@ -435,4 +491,124 @@ test('#24 配置档宏引用: macroRefs 列出绑定了某槽的已保存配置�
   assert.deepStrictEqual([...store.macroRefs(3)], ['游戏']);
   assert.deepStrictEqual([...store.macroRefs(5)], ['办公']);
   assert.deepStrictEqual([...store.macroRefs(7)], []);
+});
+
+test('32-bit 校验和: 写/读 status2 不匹配立即熔断', async () => {
+  const devW = new FakeDev();
+  devW.badChecksum = true;
+  await assert.rejects(
+    P.runKeymapSession(devW, P.buildKeymap(CS.factoryDefault()), { sleep: NO_SLEEP, rng: RNG }),
+    e => e.step === 'status2' && /校验和不匹配/.test(e.message)
+  );
+  assert.ok(devW.closed);
+
+  const devR = new FakeDev();
+  devR.badChecksum = true;
+  await assert.rejects(
+    P.runKeymapReadSession(devR, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0 }),
+    e => e.step === 'status2' && /校验和不匹配/.test(e.message)
+  );
+  assert.ok(devR.closed);
+});
+
+test('decodeKeymap: 覆盖全部动作类型与未知格容错', () => {
+  const overrides = [
+    { cell: 1, action: 'disable' },
+    { cell: 10, action: 'remap', mod: 0x01, hid: 0x04 },
+    { cell: 11, action: 'remap', mod: 0x20 },
+    { cell: 20, action: 'mouse', button: 'left' },
+    { cell: 21, action: 'mouse', button: 'wheel-down' },
+    { cell: 30, action: 'media', usage: 0x00ea },
+    { cell: 40, action: 'combo', keys: [4, 5, 6] },
+    { cell: 50, action: 'macro', slot: 7, mode: 1, loop: 12 },
+    { cell: 51, action: 'macro', slot: 8, mode: 2 }
+  ];
+  const seg = P.buildKeymap({ overrides });
+  // 写入一个未知类型记录以验证容错
+  seg[60 * 4] = 0xfe; seg[60 * 4 + 1] = 0x01;
+  const dec = P.decodeKeymap(seg);
+  assert.strictEqual(dec.hasTrailer, true);
+  assert.strictEqual(dec.unknownCells.length, 1);
+  assert.strictEqual(dec.unknownCells[0].cell, 60);
+  // 再用解码出的 overrides 重新编码, 除未知格 60 外前 60*4 等位置完全一致
+  seg.fill(0, 60 * 4, 60 * 4 + 4);
+  assert.ok(P.buildKeymap({ overrides: dec.overrides }).equals(seg));
+});
+
+test('decodeMacroSegment: 往返解码金样与 48 块大容量宏', () => {
+  const { seg15 } = P.buildMacroSegments(MACRO_LIB);
+  // 模拟从 04 14 读取的整页 48 块 Flash 缓冲
+  const flash48 = Buffer.alloc(P.MACRO_MAX_BLOCKS * 64);
+  seg15.copy(flash48);
+  const dec = P.decodeMacroSegment(flash48);
+  assert.strictEqual(dec.warnings.length, 0);
+  assert.strictEqual(dec.macros.length, MACRO_LIB.length);
+  const { seg15: rebuilt } = P.buildMacroSegments(dec.macros);
+  assert.ok(rebuilt.equals(seg15), '解码后再编码必须逐字节一致');
+
+  // 含鼠标、滚轮、独立等待的大容量宏
+  const large = [{
+    slot: 15,
+    name: 'big',
+    steps: [
+      ...Array(280).fill(S(4, 1, 25)),
+      { mouse: 'right', down: 1, delay: 10 },
+      { mouse: 'wheel-up', down: 1, delay: 0 },
+      { wait: 500 }
+    ]
+  }];
+  const bigSeg = P.buildMacroSegments(large).seg15;
+  const decBig = P.decodeMacroSegment(bigSeg);
+  assert.strictEqual(decBig.macros[0].slot, 15);
+  assert.ok(P.buildMacroSegments(decBig.macros).seg15.equals(bigSeg));
+});
+
+test('只读会话: runKeymapReadSession / runMacroReadSession 成功与缺块熔断', async () => {
+  const dev = new FakeDev();
+  const sampleCfg = { overrides: [{ cell: 1, action: 'disable' }, { cell: 40, action: 'macro', slot: 2, mode: 0 }] };
+  dev.keymapFlash = P.buildKeymap(sampleCfg);
+  const sampleMac = [{ slot: 2, name: 'm2', steps: [S(4, 1, 30), S(4, 0, 0)] }];
+  P.buildMacroSegments(sampleMac).seg15.copy(dev.macroFlash);
+
+  const km = await P.runKeymapReadSession(dev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0 });
+  assert.strictEqual(km.ok, true);
+  assert.strictEqual(km.bytes, P.SEG_BYTES);
+  assert.strictEqual(P.decodeKeymap(km.segment).overrides.length, 2);
+
+  const mac = await P.runMacroReadSession(dev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0 });
+  assert.strictEqual(mac.ok, true);
+  assert.strictEqual(mac.bytes, P.MACRO_MAX_BLOCKS * 64);
+  const decM = P.decodeMacroSegment(mac.segment);
+  assert.strictEqual(decM.macros.length, 1);
+  assert.strictEqual(decM.macros[0].slot, 2);
+
+  // 验证默认读取时序包含 cmdDelay=15 (begin/challenge/status1/status2) 与 readDelay=20 (SET头后与每块GET后)
+  const sleeps = [];
+  const devTimed = new FakeDev();
+  devTimed.keymapFlash = P.buildKeymap(sampleCfg);
+  const kmTimed = await P.runKeymapReadSession(devTimed, {
+    sleep: async ms => { sleeps.push(ms); },
+    rng: RNG
+  });
+  assert.strictEqual(kmTimed.ok, true);
+  assert.ok(sleeps.filter(ms => ms === 15).length >= 4, '应在控制帧 SET->GET 之间等待 15ms');
+  assert.strictEqual(sleeps.filter(ms => ms === 20).length, 11, '应在 SET 头后及 10 块 GET 后各等待 20ms');
+
+  // status2 首轮校验和失配时自动整段重读一次恢复
+  const retryDev = new FakeDev();
+  retryDev.keymapFlash = P.buildKeymap(sampleCfg);
+  retryDev.badChecksumOnce = true;
+  const kmRetry = await P.runKeymapReadSession(retryDev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 });
+  assert.strictEqual(kmRetry.ok, true);
+  assert.strictEqual(retryDev.closed, false);
+  assert.strictEqual(P.decodeKeymap(kmRetry.segment).overrides.length, 2);
+
+  // 缺块熔断
+  const shortDev = new FakeDev();
+  let gets = 0;
+  shortDev.get = function () { gets++; return gets >= 8 ? null : FakeDev.prototype.get.call(this); };
+  await assert.rejects(
+    P.runKeymapReadSession(shortDev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 }),
+    e => e.step === 'read-blocks'
+  );
 });

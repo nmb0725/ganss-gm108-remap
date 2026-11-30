@@ -74,7 +74,10 @@ function createWorkerRunner({ WorkerCtor, workerFile, onPending, softMs = 30000,
       });
       w.on('message', m => {
         if (!m || m.id !== id) return;
-        if (m.progress === 'keymap-ok') { keymapMaybeApplied = true; return; }
+        if (m.progress) {
+          if (m.progress === 'keymap-ok') keymapMaybeApplied = true;
+          return;
+        }
         // 超时后才回来的结果: 此时 native 调用已经返回, worker 回到 JS 层, terminate 是安全的
         if (settled) { try { w.terminate(); } catch {} return; }
         done(m);

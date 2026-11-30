@@ -3,6 +3,7 @@
 // 金样基线: test/fixtures/golden-*.json (由 probe/golden-extract.js 从老软件抓包提取)
 const crypto = require('crypto');
 const { entrySig } = require('../renderer/entry-sig');
+const { hidLabel, modsLabel, MOUSE_LABEL } = require('../renderer/keymap-codes');
 
 const SEG_BYTES = 640;      // 10 块 x 64B
 const N_BLOCKS = 10;
@@ -26,11 +27,15 @@ const MACRO_POOL = 400;
 const MACRO_MOUSE = { left: 0x01, right: 0x02, middle: 0x04, back: 0x08, forward: 0x10, 'wheel-up': 0x01, 'wheel-down': 0xff };
 const MACRO_SEG_BYTES = 832;   // 金样 (10 个宏) 的段长, 仅供参考; 实际段长由 macroBlocksFor() 决定
 const MACRO_BLOCKS = 13;
-// 实测过的最大段: 17 块 (1088B, 数据末尾 1016)。键盘实际容量未知, 先限制在实测范围内, 超出拒绝写入
-const MACRO_MAX_BLOCKS = 17;
+// 固件 SN32F240B_32.bin Flash 分区 0x97C0..0xA3FF 共 49 块 (3136B, 尾两字节 0xA3FE..0xA3FF 为 aa 55; 0xA400 起为下一张表)。
+//   写门限 (0x53F0): 04 15 允许 <= 0x31 (49 块); 读门限 (0x53CC): 04 14 允许 <= 0x30 (48 块)。
+//   读取按 48 块 (可完整回读); 写入上限取 47 块, 留 1 块余量避免触碰 0xA3C0..0xA400 (含 0xA3FE 尾标 aa55)。
+//   实测 (2026-11-30): 31 块 / 47 块写入均校验通过并逐字节回读一致。
+const MACRO_MAX_BLOCKS = 48;          // 协议/读取上限
+const MACRO_WRITE_MAX_BLOCKS = 47;    // 构建与写入上限 (安全余量)
 const macroBlocksFor = end => Math.ceil(end / BLOCK_BYTES) + 1;
-const MACRO_DATA_END_MAX = (MACRO_MAX_BLOCKS - 1) * BLOCK_BYTES; // 1024
-const MACRO_POOL_BYTES = MACRO_DATA_END_MAX - MACRO_POOL; // 624
+const MACRO_DATA_END_MAX = (MACRO_WRITE_MAX_BLOCKS - 1) * BLOCK_BYTES; // 2944
+const MACRO_POOL_BYTES = MACRO_DATA_END_MAX - MACRO_POOL; // 2544
 // 04 17 段第 1 字节: 1..13 个宏时恒为 0x0a (cap_m_size.log 13 次"情景模式→确定"全部如此), 不是宏数量
 const MACRO17_BYTE0 = 0x0a;
 // 单条延时记录可表示 0x0FFFFFFF ms; 老软件界面上限 99999999 (8 位)。更长的等待由编码器拆成多条记录
@@ -41,13 +46,31 @@ const CMD = {
   hb: [0x04, 0x18],
   begin: [0x04, 0xab],
   status: [0x04, 0x02],
+  infoReadHeader: [0x04, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 2],
+  keymapReadHeader: [0x04, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, N_BLOCKS],
   keymapHeader: [0x04, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, N_BLOCKS], // 金样: 6 个填充零, 块数在第 8 字节
+  macroReadHeader: [0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, MACRO_MAX_BLOCKS],
   macroHeader: [0x04, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, MACRO_BLOCKS], // 块数位按段长改写, 见 macroHeaderFor()
+  macroCountReadHeader: [0x04, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 1],
   macroCount: [0x04, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 1],
   commit: [0x04, 0xf0] // 金样: 13段与17段之间发射一次, 无 GET (发射后不管)
 };
 
 const macroHeaderFor = blocks => { const h = CMD.macroHeader.slice(); h[8] = blocks; return h; };
+const macroReadHeaderFor = (blocks = MACRO_MAX_BLOCKS) => { const h = CMD.macroReadHeader.slice(); h[8] = blocks; return h; };
+
+function sumBytes32(blocks) {
+  let sum = 0;
+  for (const b of (blocks || [])) {
+    for (let i = 0; i < b.length; i++) sum = (sum + b[i]) >>> 0;
+  }
+  return sum >>> 0;
+}
+
+function readRespChecksum(r) {
+  if (!r || r.length < 9) return null;
+  return r.readUInt32LE(5);
+}
 
 class ProtocolAbort extends Error {
   constructor(step, reason) {
@@ -248,11 +271,217 @@ async function runSegmentSession(dev, header, cmdByte, blocks, opts = {}) {
   await step('blocks', async () => {
     for (const b of blocks) { dev.set(b); await sleep(12); }
   });
-  // 收尾状态 (比老软件多一次 verify, 确认写后会话设备仍活)
+  // 收尾状态: 确认存活并校验固件 status2 [5..8] (u32LE 数据块字节总和)
   await step('status2', async () => {
     dev.set(Buffer.from(CMD.status));
-    verifyResp(dev.get(), 0x02, 'status2', { alive: true });
+    const r = verifyResp(dev.get(), 0x02, 'status2', { alive: true });
+    if (opts.verifyChecksum !== false) {
+      const expected = sumBytes32(blocks);
+      const actual = readRespChecksum(r);
+      if (actual !== expected) {
+        throw new ProtocolAbort('status2', `数据校验和不匹配 (设备=0x${(actual >>> 0).toString(16).padStart(8, '0')}, 期望=0x${expected.toString(16).padStart(8, '0')}), 已熔断`);
+      }
+    }
   });
+}
+
+// 单段只读会话 (SN32F240B_32.bin 状态机 0x5068/0x5262/0x52E6): ab → 随机块 → 02 → 读头(无回显) → 连续 GET×N → 02(校验 32-bit 字节和; 不匹配自动重读 1 次)
+async function runReadSegmentSession(dev, header, cmdByte, blockCount, opts = {}) {
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const rng = opts.rng || (n => crypto.randomBytes(n));
+  const readDelay = opts.readDelayMs != null ? opts.readDelayMs : 20;
+  const cmdDelay = opts.cmdDelayMs != null ? opts.cmdDelayMs : 15;
+  const maxAttempts = opts.retryOnMismatch === false ? 1 : 2;
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { try { dev.close(); } catch {} throw e; } };
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    await step('begin', async () => {
+      dev.set(Buffer.from(CMD.begin));
+      if (cmdDelay > 0) await sleep(cmdDelay);
+      verifyResp(dev.get(), 0xab, 'begin', { alive: true });
+    });
+    await step('challenge', async () => {
+      dev.set(rng(BLOCK_BYTES));
+      if (cmdDelay > 0) await sleep(cmdDelay);
+    });
+    await step('status1', async () => {
+      dev.set(Buffer.from(CMD.status));
+      if (cmdDelay > 0) await sleep(cmdDelay);
+      verifyResp(dev.get(), 0x02, 'status1', { alive: true });
+    });
+    await step('header', async () => {
+      dev.set(Buffer.from(header));
+      // 固件 status1 结束时 [0x20000130]&2 仍置位; 读命令(0x05/10/12/14/16)在 0x5262/0x52E6/0x5068
+      // 不清除该标志并立即把块 0 装入 0x200002AC, 因此读命令没有头回显——首次 GET 即是块 0
+      if (readDelay > 0) await sleep(readDelay);
+    });
+
+    const blocks = [];
+    await step('read-blocks', async () => {
+      for (let i = 0; i < blockCount; i++) {
+        const r = dev.get();
+        if (!r || r.length < BLOCK_BYTES + 1) {
+          throw new ProtocolAbort('read-blocks', `读取第 ${i + 1}/${blockCount} 块失败 (无应答或长度不足), 已熔断`);
+        }
+        blocks.push(Buffer.from(r.subarray(1, BLOCK_BYTES + 1)));
+        // 末块读完同样等待 MCU 完成 0x5068 (state 1 -> 3) 后再发收尾 04 02
+        if (readDelay > 0) await sleep(readDelay);
+      }
+    });
+
+    const expected = sumBytes32(blocks);
+    const r = await step('status2', async () => {
+      dev.set(Buffer.from(CMD.status));
+      if (cmdDelay > 0) await sleep(cmdDelay);
+      return verifyResp(dev.get(), 0x02, 'status2', { alive: true });
+    });
+
+    if (opts.verifyChecksum !== false) {
+      const actual = readRespChecksum(r);
+      if (actual !== expected) {
+        if (attempt + 1 < maxAttempts) continue;
+        try { dev.close(); } catch {}
+        throw new ProtocolAbort('status2', `读取校验和不匹配 (设备=0x${(actual >>> 0).toString(16).padStart(8, '0')}, 期望=0x${expected.toString(16).padStart(8, '0')}), 已熔断`);
+      }
+    }
+
+    return { segment: Buffer.concat(blocks), blocks, checksum: expected };
+  }
+}
+
+async function runKeymapReadSession(dev, opts = {}) {
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { try { dev.close(); } catch {} throw e; } };
+  await step('preflight', () => heartbeat(dev, 'preflight', sleep));
+  const res = await runReadSegmentSession(dev, CMD.keymapReadHeader, 0x10, N_BLOCKS, opts);
+  await step('final-hb', () => heartbeat(dev, 'final-hb', sleep));
+  return { ok: true, segment: res.segment, checksum: res.checksum, bytes: res.segment.length };
+}
+
+async function runMacroReadSession(dev, opts = {}) {
+  const blockCount = opts.blockCount != null ? opts.blockCount : MACRO_MAX_BLOCKS;
+  if (!Number.isInteger(blockCount) || blockCount < 1 || blockCount > MACRO_MAX_BLOCKS) {
+    throw new ProtocolAbort('macro-read', `宏读取块数越界: ${blockCount} (需 1..${MACRO_MAX_BLOCKS})`);
+  }
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { try { dev.close(); } catch {} throw e; } };
+  await step('preflight', () => heartbeat(dev, 'preflight', sleep));
+  const res = await runReadSegmentSession(dev, macroReadHeaderFor(blockCount), 0x14, blockCount, opts);
+  await step('final-hb', () => heartbeat(dev, 'final-hb', sleep));
+  return { ok: true, segment: res.segment, checksum: res.checksum, bytes: res.segment.length };
+}
+
+// 640B 键位段 -> { overrides, unknownCells, hasTrailer }
+function decodeKeymap(buf) {
+  const b = Buffer.from(buf || []);
+  const minLen = (MAX_CELL + 1) * 4;
+  if (b.length < minLen) throw new ProtocolAbort('decode', `键位段长度不足 (${b.length}B < ${minLen}B)`);
+  const BTN_REV = { 0x01: 'left', 0x02: 'right', 0x04: 'middle', 0x08: 'back', 0x10: 'forward' };
+  const isValidKeyOrMod = k => Number.isInteger(k) && ((k >= 1 && k <= 0xdf) || (k >= 0xe0 && k <= 0xe7));
+  const overrides = [];
+  const unknownCells = [];
+
+  for (let cell = MIN_CELL; cell <= MAX_CELL; cell++) {
+    const at = cell * 4;
+    const t = b[at], d1 = b[at + 1], d2 = b[at + 2], d3 = b[at + 3];
+    if (t === 0 && d1 === 0 && d2 === 0 && d3 === 0) continue;
+    if (t === 0x05 && d1 === 0x03 && d2 === 0x00 && d3 === 0x00) {
+      overrides.push({ cell, action: 'disable', target: '禁用' });
+    } else if (t === 0x02 && d3 === 0x00 && (d1 !== 0 || (d2 >= 1 && d2 <= 0xdf)) && (d2 === 0 || (d2 >= 1 && d2 <= 0xdf))) {
+      const parts = [];
+      if (d1) parts.push(modsLabel(d1) || `mod 0x${d1.toString(16)}`);
+      if (d2) parts.push(hidLabel(d2));
+      const entry = { cell, action: 'remap', target: parts.join(' + ') };
+      if (d1) entry.mod = d1;
+      if (d2) entry.hid = d2;
+      overrides.push(entry);
+    } else if (t === 0x01 && d3 === 0x00 && d1 === 0x01 && BTN_REV[d2]) {
+      const btn = BTN_REV[d2];
+      overrides.push({ cell, action: 'mouse', button: btn, target: MOUSE_LABEL[btn] || btn });
+    } else if (t === 0x01 && d3 === 0x00 && d1 === 0x03 && (d2 === 0x01 || d2 === 0xff)) {
+      const btn = d2 === 0x01 ? 'wheel-up' : 'wheel-down';
+      overrides.push({ cell, action: 'mouse', button: btn, target: MOUSE_LABEL[btn] || btn });
+    } else if (t === 0x03 && d3 === 0x00 && (d1 | (d2 << 8)) >= 1) {
+      const usage = d1 | (d2 << 8);
+      overrides.push({ cell, action: 'media', usage, target: `多媒体 0x${usage.toString(16).toUpperCase().padStart(4, '0')}` });
+    } else if (t === 0x07) {
+      const keys = [d1, d2, d3].filter(k => k !== 0);
+      if (keys.length >= 1 && keys.every(isValidKeyOrMod)) {
+        overrides.push({ cell, action: 'combo', keys, target: keys.map(hidLabel).join(' + ') });
+      } else {
+        unknownCells.push({ cell, bytes: [t, d1, d2, d3] });
+      }
+    } else if (t === 0x06 && d1 < MACRO_SLOTS && (d2 === 0 || d2 === 2 || (d2 === 1 && d3 >= 1))) {
+      const target = d2 === 1 ? `宏 #${d1} (×${d3})` : d2 === 2 ? `宏 #${d1} (再按停)` : `宏 #${d1}`;
+      const entry = { cell, action: 'macro', slot: d1, mode: d2, target };
+      if (d2 === 1) entry.loop = d3;
+      overrides.push(entry);
+    } else {
+      unknownCells.push({ cell, bytes: [t, d1, d2, d3] });
+    }
+  }
+
+  const hasTrailer = b.length >= SEG_BYTES && b[638] === 0xaa && b[639] === 0x55;
+  return { overrides, unknownCells, hasTrailer };
+}
+
+// 宏段 (04 14 读取的 Flash 页或 04 15 写段) -> { macros, hasTrailer, warnings }
+function decodeMacroSegment(buf) {
+  const b = Buffer.from(buf || []);
+  if (b.length < MACRO_POOL) throw new ProtocolAbort('decode', `宏段长度不足 (${b.length}B < ${MACRO_POOL}B)`);
+  const BTN_REV = { 0x01: 'left', 0x02: 'right', 0x04: 'middle', 0x08: 'back', 0x10: 'forward' };
+  const macros = [];
+  const warnings = [];
+
+  for (let slot = 0; slot < MACRO_SLOTS; slot++) {
+    const ptr = b.readUInt32LE(slot * 4);
+    if (ptr === 0) continue;
+    if (ptr < MACRO_POOL || ptr + 8 > b.length) {
+      warnings.push(`槽 ${slot}: 指针越界 (0x${ptr.toString(16)})`);
+      continue;
+    }
+    const count = b.readUInt32LE(ptr);
+    if (count === 0) {
+      warnings.push(`槽 ${slot}: 记录数为 0, 已跳过`);
+      continue;
+    }
+    if (ptr + 8 + count * 4 > b.length) {
+      warnings.push(`槽 ${slot}: 记录截断 (ptr=${ptr}, count=${count}, len=${b.length})`);
+      continue;
+    }
+    const steps = [];
+    for (let i = 0; i < count; i++) {
+      const o = ptr + 8 + i * 4;
+      const b0 = b[o], b1 = b[o + 1], b2 = b[o + 2], b3 = b[o + 3];
+      const hi = (b3 >>> 4) & 0x0f;
+      if (hi === 0x5) {
+        const ms = ((b3 & 0x0f) * 0x1000000) + ((b2 << 16) | (b1 << 8) | b0);
+        const prev = steps[steps.length - 1];
+        if (prev && prev.wait == null && prev.delay === 0 && ms <= MAX_DELAY_MS) {
+          prev.delay = ms;
+        } else if (ms >= 1) {
+          steps.push({ wait: Math.min(MAX_DELAY_MS, ms) });
+        }
+      } else if (hi === 0xb || hi === 0x3) {
+        if (b2 < 1) { warnings.push(`槽 ${slot} 第 ${i} 条键码为 0`); continue; }
+        steps.push({ hid: b2, down: hi === 0xb ? 1 : 0, delay: 0 });
+      } else if (hi === 0x2) {
+        const mouse = b2 === 0x01 ? 'wheel-up' : b2 === 0xff ? 'wheel-down' : null;
+        if (!mouse) { warnings.push(`槽 ${slot} 第 ${i} 条滚轮码未知: 0x${b2.toString(16)}`); continue; }
+        steps.push({ mouse, down: 1, delay: 0 });
+      } else if (hi === 0x9 || hi === 0x1) {
+        const mouse = BTN_REV[b2];
+        if (!mouse) { warnings.push(`槽 ${slot} 第 ${i} 条鼠标位未知: 0x${b2.toString(16)}`); continue; }
+        steps.push({ mouse, down: hi === 0x9 ? 1 : 0, delay: 0 });
+      } else {
+        warnings.push(`槽 ${slot} 第 ${i} 条记录类型未知: 0x${b3.toString(16).padStart(2, '0')}`);
+      }
+    }
+    if (steps.length) macros.push({ slot, name: `M${slot + 1}`, steps });
+  }
+
+  const hasTrailer = b.length >= MACRO_POOL + 2 && b[b.length - 2] === 0xaa && b[b.length - 1] === 0x55;
+  return { macros, hasTrailer, warnings };
 }
 
 async function runKeymapSession(dev, seg, opts = {}) {
@@ -273,7 +502,7 @@ async function runMacroWriteSession(dev, seg15, seg17, opts = {}) {
   await step('commit', async () => { dev.set(Buffer.from(CMD.commit)); }); // 发射后不管, 金样此处无 GET
   await runSegmentSession(dev, CMD.macroCount, 0x17, [Buffer.from(seg17)], opts);
   const n = seg15.length / BLOCK_BYTES;
-  if (!Number.isInteger(n) || n < 2 || n > MACRO_MAX_BLOCKS) throw new ProtocolAbort('macro', `宏段长度异常: ${seg15.length}B`);
+  if (!Number.isInteger(n) || n < 2 || n > MACRO_WRITE_MAX_BLOCKS) throw new ProtocolAbort('macro', `宏段长度异常: ${seg15.length}B`);
   await runSegmentSession(dev, macroHeaderFor(n), 0x15, splitBlocks(seg15, n, n * BLOCK_BYTES), opts);
   await step('final-hb', () => heartbeat(dev, 'final-hb', sleep));
   return { ok: true, bytes: seg15.length + BLOCK_BYTES };
@@ -301,7 +530,8 @@ function readFirmwareVersion(dev) {
 
 module.exports = {
   SEG_BYTES, N_BLOCKS, BLOCK_BYTES, MIN_CELL, MAX_CELL,
-  MACRO_SLOTS, MACRO_POOL, MACRO_POOL_BYTES, MACRO_SEG_BYTES, MACRO_BLOCKS, MACRO_MAX_BLOCKS, MACRO_DATA_END_MAX, MAX_DELAY_MS, macroBlocksFor, macroHeaderFor,
-  CMD, ProtocolAbort, buildKeymap, buildMacroSegments, splitBlocks, verifyResp, entrySig, MACRO_MOUSE,
-  runKeymapSession, runMacroWriteSession, probeHeartbeat, readFirmwareVersion
+  MACRO_SLOTS, MACRO_POOL, MACRO_POOL_BYTES, MACRO_SEG_BYTES, MACRO_BLOCKS, MACRO_MAX_BLOCKS, MACRO_WRITE_MAX_BLOCKS, MACRO_DATA_END_MAX, MAX_DELAY_MS,
+  macroBlocksFor, macroHeaderFor, macroReadHeaderFor, sumBytes32, readRespChecksum,
+  CMD, ProtocolAbort, buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, splitBlocks, verifyResp, entrySig, MACRO_MOUSE,
+  runKeymapSession, runMacroWriteSession, runReadSegmentSession, runKeymapReadSession, runMacroReadSession, probeHeartbeat, readFirmwareVersion
 };

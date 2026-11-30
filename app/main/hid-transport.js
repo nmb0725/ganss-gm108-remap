@@ -69,7 +69,10 @@ class HidTransport {
     try {
       for (let i = 0; i < 3; i++) {
         const r = Buffer.from(this.dev.getFeatureReport(0x00, 65));
-        if (!(this.lastSet && r.length === this.lastSet.length && r.equals(this.lastSet))) return r;
+        if (!(this.lastSet && r.length === this.lastSet.length && r.equals(this.lastSet))) {
+          this.lastSet = null;
+          return r;
+        }
         busyWait(3); // worker 线程内同步等待几 ms, 不影响主进程
       }
       return null;

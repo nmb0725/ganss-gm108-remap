@@ -2,7 +2,7 @@
 // 宏编辑器纯逻辑函数 (UMD: 浏览器与 Node 单测共用)
 (function (root) {
   const MAX_DELAY = 99999999;
-  const MAC_POOL_BYTES_DEFAULT = 624;
+  const MAC_POOL_BYTES_DEFAULT = 2544;
 
   const delayRecs = ms => Math.ceil((ms || 0) / 0x0FFFFFFF);
   const stepsBytes = steps => (steps && steps.length)

@@ -20,7 +20,7 @@ const { contextBridge } = require('electron');
 let profiles = { 'Demo': { schema: 1, name: 'Demo', overrides: [{ cell: 92, action: 'disable' }] } };
 let macros = [{ slot: 0, name: 'M0', steps: [{ hid: 4, down: 1, delay: 20 }, { hid: 4, down: 0, delay: 0 }] }];
 contextBridge.exposeInMainWorld('api', {
-  getConstants: async () => ({ platform: process.platform, macroPoolBytes: 624, maxDelayMs: 999999999 }),
+  getConstants: async () => ({ platform: process.platform, macroPoolBytes: 2608, maxDelayMs: 999999999 }),
   setDirtyState: () => {},
   getDeviceStatus: async () => ({ present: true, mode: 'normal', product: 'GANSS GM108' }),
   onDeviceChanged: () => () => {},
@@ -36,6 +36,13 @@ contextBridge.exposeInMainWorld('api', {
   exportProfile: async () => ({ ok: true, filePath: 'mock.json' }),
   importProfile: async () => null,
   applyConfig: async () => ({ ok: true, changed: 1, macros: false, full: false }),
+  readFromKeyboard: async () => ({
+    ok: true,
+    config: { schema: 1, name: '键盘当前配置', overrides: [{ cell: 1, action: 'disable', target: '禁用' }] },
+    macros: [{ slot: 0, name: 'ReadM0', steps: [{ hid: 4, down: 1, delay: 20 }, { hid: 4, down: 0, delay: 0 }] }],
+    unknownCells: [],
+    warnings: []
+  }),
   onApplyPending: () => () => {},
   listMacros: async () => JSON.parse(JSON.stringify(macros)),
   saveMacros: async (s) => { macros = JSON.parse(JSON.stringify(s)); return true; },
@@ -129,10 +136,16 @@ app.whenReady().then(async () => {
     $('btn-mac-labels').click();
     const macBtnActive = $('btn-mac-labels').classList.contains('active');
 
-    // 恢复默认避免退出拦截
+    // 7. 点击 "从键盘读取" 同步回读键位与宏
     $('tab-keys').click();
     await new Promise(r => setTimeout(r, 40));
-    return { kbKeys, testerKeys, inspVisible, afterDisableOv, afterPresetOv, ovItems, macroRows, testerLogs, langNow, tabKeysEn, macBtnActive };
+    $('btn-read-kb').click();
+    await new Promise(r => setTimeout(r, 60));
+    if (!$('modal').hidden) { $('modal-ok').click(); await new Promise(r => setTimeout(r, 60)); }
+    const afterReadOv = $('ov-count').textContent;
+    const afterReadStatus = $('status-text').textContent;
+
+    return { kbKeys, testerKeys, inspVisible, afterDisableOv, afterPresetOv, ovItems, macroRows, testerLogs, langNow, tabKeysEn, macBtnActive, afterReadOv, afterReadStatus };
   })()`);
 
   assert.strictEqual(errors.length, 0, 'Console/renderer errors: ' + errors.join('; '));
@@ -146,6 +159,8 @@ app.whenReady().then(async () => {
   assert.strictEqual(res.testerLogs, 2);
   assert.strictEqual(res.langNow, 'en');
   assert.strictEqual(res.tabKeysEn, 'Keymap');
+  assert.strictEqual(res.afterReadOv, '1');
+  assert.ok(res.afterReadStatus.includes('Read from keyboard:'), 'unexpected read status: ' + res.afterReadStatus);
 
   console.log('Electron UI smoke test PASSED:', JSON.stringify(res));
   win.destroy();

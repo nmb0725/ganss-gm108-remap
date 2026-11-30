@@ -481,6 +481,7 @@ function markDirty() {
     ? '本工具还没有成功写入过宏库 (或上次写入未完成), 无法确认键盘里的宏和本地宏库是否一致。点"写入到键盘"同步一次后此提示消失。' : '';
   const canWrite = !busy && device.present && device.mode === 'normal' && !device.suspectBusy;
   $('apply-btn').disabled = !((n || md || appliedUnknown) && canWrite);
+  $('btn-read-kb').disabled = !canWrite;
   $('btn-factory').disabled = !canWrite;
   if (appliedUnknown) $('diff-summary').textContent = i18n.t('diffSummaryUnknown');
   $('cur-profile').textContent = currentProfile || i18n.t('currentKbState');
@@ -556,6 +557,43 @@ async function runApply(cfg, opts, pendingMsg, onOk) {
   markDirty();
   return r;
 }
+
+// ---- 从键盘读取 (只读 04 10 键位 + 04 14 宏库) ----
+$('btn-read-kb').addEventListener('click', async () => {
+  if (busy) return;
+  if (!await confirmDiscard(i18n.t('btnReadKb'))) return;
+  busy = true; markDirty();
+  setStatus(i18n.t('readKbReading'));
+  const t0 = Date.now();
+  const el = document.createElement('span'); el.id = 'apply-elapsed';
+  $('status-text').append('  ', el);
+  const tick = setInterval(() => { el.textContent = `${Math.round((Date.now() - t0) / 1000)}s`; }, 500);
+  let r;
+  try { r = await window.api.readFromKeyboard(); }
+  catch (e) { r = { ok: false, error: e.message }; }
+  clearInterval(tick);
+  busy = false;
+  if (!r || !r.ok) {
+    if (r && r.stuck) device = { ...device, suspectBusy: true };
+    setStatus(i18n.t('readKbFail', { err: (r && r.error) || '未知错误' }), 'err');
+    markDirty();
+    return;
+  }
+  appliedUnknown = false;
+  applied = JSON.parse(JSON.stringify(r.config));
+  appliedMacros = JSON.parse(JSON.stringify(r.macros || []));
+  macroEditor.setLib(JSON.parse(JSON.stringify(r.macros || [])));
+  macroEditor.mmEdit(null);
+  populateMacroPick();
+  loadConfig(JSON.parse(JSON.stringify(r.config)), null);
+  const notes = [];
+  if (r.unknownCells && r.unknownCells.length) notes.push(`${r.unknownCells.length} 个未识别格`);
+  if (r.warnings && r.warnings.length) notes.push(`${r.warnings.length} 条宏警告`);
+  if (r.warn) notes.push(r.warn);
+  const baseMsg = i18n.t('readKbOk', { k: (r.config.overrides || []).length, m: (r.macros || []).length });
+  setStatus(notes.length ? `${baseMsg} (${notes.join('；')})` : baseMsg, notes.length ? 'err' : 'ok');
+  markDirty();
+});
 
 // ---- 一键还原 (恢复出厂设置) ----
 $('btn-factory').addEventListener('click', async () => {
