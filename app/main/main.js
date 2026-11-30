@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -15,8 +15,13 @@ if (process.env.GM108_DISABLE_GPU === '1' || process.argv.includes('--disable-gp
 }
 
 const { createDeviceMonitor } = require('./device-watcher');
-const { ConfigStore, MacroStore, factoryDefault, validateConfig } = require('./config-store');
-const { buildKeymap, buildMacroSegments } = require('./protocol');
+const {
+  ConfigStore, MacroStore, factoryDefault, validateConfig,
+  exportMacroLibraryText, importMacroLibraryText,
+  exportBundleText, importBundleText, mergeMacros
+} = require('./config-store');
+const { buildKeymap, buildMacroSegments, MACRO_POOL_BYTES, MAX_DELAY_MS } = require('./protocol');
+const { parseGkdb } = require('./gkdb-importer');
 const { createWorkerRunner } = require('./worker-runner');
 const { readAppliedDoc, writeAppliedDoc, markUnknown, planApply, appliedAfter } = require('./apply-service');
 
@@ -34,6 +39,8 @@ let store = null;
 let macroStore = null;
 let appliedFile = null;
 let applying = false;
+let rendererDirty = false;
+let forceClose = false;
 // 下发硬超时后: worker 可能仍阻塞在 native 调用里占着设备句柄。直到观察到键盘拔插才允许再次打开设备 (修复审查 #3)
 let suspectDeviceBusy = false;
 let sawUnplugSinceSuspect = false;
@@ -42,6 +49,46 @@ const send = (ch, ...a) => { if (win && !win.isDestroyed()) win.webContents.send
 
 // HID 阻塞调用一律进 worker 线程, 主进程事件循环不冻结
 const runHidWorker = createWorkerRunner({ onPending: () => send('apply:pending') });
+
+function installMacMenu() {
+  if (process.platform !== 'darwin') return;
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about', label: '关于 GM108 Remap' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit', label: '退出 GM108 Remap' }
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      ]
+    }
+  ];
+  if (!app.isPackaged) {
+    template.push({
+      label: '开发',
+      submenu: [
+        { role: 'reload' },
+        { role: 'toggleDevTools' }
+      ]
+    });
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 function createWindow() {
   // 默认尺寸按屏幕可用区域收缩 (高 DPI 缩放下 1080p 只有约 720 逻辑像素高, 固定 860 会被裁掉底部)
@@ -62,17 +109,49 @@ function createWindow() {
   });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  win.on('closed', () => { win = null; });
+  win.on('close', (e) => {
+    if (applying) {
+      e.preventDefault();
+      dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '正在写入键盘',
+        message: '正在向键盘写入固件配置，请等待完成后再关闭窗口，避免中断写入。'
+      });
+      return;
+    }
+    if (rendererDirty && !forceClose) {
+      e.preventDefault();
+      dialog.showMessageBox(win, {
+        type: 'question',
+        buttons: ['取消', '直接退出'],
+        defaultId: 0,
+        cancelId: 0,
+        title: '有未保存的修改',
+        message: '当前草稿或宏库中有未保存的修改，确定要退出吗？'
+      }).then(res => {
+        if (res.response === 1) {
+          forceClose = true;
+          if (win && !win.isDestroyed()) win.close();
+        }
+      }).catch(() => {});
+    }
+  });
+  win.on('closed', () => { win = null; forceClose = false; });
 }
 
 app.on('second-instance', () => {
   if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
 
+app.on('before-quit', (e) => {
+  if (applying) e.preventDefault();
+});
+
 app.whenReady().then(() => {
   store = new ConfigStore(path.join(app.getPath('userData'), 'profiles'));
   macroStore = new MacroStore(path.join(app.getPath('userData'), 'macros.json'));
   appliedFile = path.join(app.getPath('userData'), 'applied.json');
+  installMacMenu();
   createWindow();
   watcher.start(status => {
     if (suspectDeviceBusy) {
@@ -87,6 +166,13 @@ app.on('window-all-closed', () => {
   watcher.stop();
   app.quit();
 });
+
+ipcMain.on('app:dirty-state', (_e, dirty) => { rendererDirty = !!dirty; });
+ipcMain.handle('app:constants', () => ({
+  platform: process.platform,
+  macroPoolBytes: MACRO_POOL_BYTES,
+  maxDelayMs: MAX_DELAY_MS
+}));
 
 // ---- 设备 ----
 // 渲染层查询状态: 优先返回缓存, 不额外触发枚举 (还没有结果时才等第一次枚举)
@@ -127,28 +213,112 @@ ipcMain.handle('macro:check', (_e, slots) => {
   try { buildMacroSegments(slots); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
 });
 ipcMain.handle('cfg:export', async (_e, cfg) => {
-  const { canceled, filePath } = await dialog.showSaveDialog(win, {
-    title: '导出配置档', defaultPath: (cfg.name || 'ganss-config') + '.json',
-    filters: [{ name: 'GM108 配置', extensions: ['json'] }]
-  });
-  if (canceled || !filePath) return false;
-  fs.writeFileSync(filePath, store.exportText(cfg));
-  return true;
+  try {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '导出配置档', defaultPath: (cfg.name || 'ganss-config') + '.json',
+      filters: [{ name: 'GM108 配置', extensions: ['json'] }]
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(filePath, store.exportText(cfg));
+    return { ok: true, filePath };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
 });
 ipcMain.handle('cfg:import', async () => {
-  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-    title: '导入配置档', filters: [{ name: 'GM108 配置', extensions: ['json'] }], properties: ['openFile']
-  });
-  if (canceled || !filePaths.length) return null;
-  const text = fs.readFileSync(filePaths[0], 'utf8');
   try {
-    return { config: store.importText(text) };
-  } catch (e) {
-    // 修复审查 #8: 名称非法不静默改名, 其余内容合法则交给 UI 让用户重新命名
-    if (e.code === 'BAD_NAME') {
-      try { return { config: validateConfig(JSON.parse(text), { requireName: false }), badName: true, error: e.message }; }
-      catch (e2) { return { error: e2.message }; }
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: '导入配置档', filters: [{ name: 'GM108 配置', extensions: ['json'] }], properties: ['openFile']
+    });
+    if (canceled || !filePaths.length) return null;
+    const text = fs.readFileSync(filePaths[0], 'utf8');
+    try {
+      return { config: store.importText(text) };
+    } catch (e) {
+      // 修复审查 #8: 名称非法不静默改名, 其余内容合法则交给 UI 让用户重新命名
+      if (e.code === 'BAD_NAME') {
+        try { return { config: validateConfig(JSON.parse(text), { requireName: false }), badName: true, error: e.message }; }
+        catch (e2) { return { error: e2.message }; }
+      }
+      return { error: e.message };
     }
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+
+// ---- 宏库导出 / 导入 / 合并 ----
+ipcMain.handle('macro:export', async (_e, slots) => {
+  try {
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '导出宏库', defaultPath: 'gm108-macros.json',
+      filters: [{ name: 'GM108 宏库', extensions: ['json'] }]
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(filePath, exportMacroLibraryText(slots));
+    return { ok: true, filePath };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+ipcMain.handle('macro:import', async () => {
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: '导入宏库', filters: [{ name: 'GM108 宏库', extensions: ['json'] }], properties: ['openFile']
+    });
+    if (canceled || !filePaths.length) return null;
+    const text = fs.readFileSync(filePaths[0], 'utf8');
+    return { slots: importMacroLibraryText(text) };
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+ipcMain.handle('macro:merge', (_e, existing, incoming, mode) => {
+  try {
+    const res = mergeMacros(existing, incoming, mode);
+    return { ok: true, slots: res.slots, remapped: res.remapped, slotMap: [...res.slotMap.entries()] };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+// ---- 配置包 (配置档 + 关联宏) 与老软件 .gkdb 导入 ----
+ipcMain.handle('bundle:export', async (_e, cfg, opts = {}) => {
+  try {
+    const lib = macroStore.load();
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '导出配置包 (配置档 + 宏)', defaultPath: (cfg.name || 'ganss-bundle') + '.gm108.json',
+      filters: [{ name: 'GM108 配置包', extensions: ['json'] }]
+    });
+    if (canceled || !filePath) return { ok: false, canceled: true };
+    fs.writeFileSync(filePath, exportBundleText(cfg, lib, opts));
+    return { ok: true, filePath };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+ipcMain.handle('bundle:import', async () => {
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: '导入配置包', filters: [{ name: 'GM108 配置包', extensions: ['json'] }], properties: ['openFile']
+    });
+    if (canceled || !filePaths.length) return null;
+    const text = fs.readFileSync(filePaths[0], 'utf8');
+    return importBundleText(text);
+  } catch (e) {
+    return { error: e.message };
+  }
+});
+ipcMain.handle('gkdb:import', async () => {
+  try {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: '选择老软件数据库 (GamingKeyboard.gkdb)',
+      filters: [{ name: 'GM108 数据库', extensions: ['gkdb', 'db', 'sqlite'] }, { name: '所有文件', extensions: ['*'] }],
+      properties: ['openFile']
+    });
+    if (canceled || !filePaths.length) return null;
+    return parseGkdb(filePaths[0]);
+  } catch (e) {
     return { error: e.message };
   }
 });
@@ -161,19 +331,27 @@ ipcMain.handle('keymap:apply', async (_e, cfg, opts = {}) => {
   const prevDoc = readAppliedDoc(appliedFile);
   let lib;
   try { lib = macroStore.load(); } catch (e) { return { ok: false, error: '宏库读取失败: ' + e.message }; }
-  const plan = planApply({ cfg, prevDoc, lib, force: !!opts.force });
+  const effectiveLib = opts.clearMacros ? [] : lib;
+  const plan = planApply({
+    cfg,
+    prevDoc,
+    lib: effectiveLib,
+    force: !!opts.force,
+    forceKeymap: !!opts.forceKeymap,
+    forceMacros: opts.clearMacros ? true : (opts.forceKeymap ? false : undefined)
+  });
   if (plan.nothing) return { ok: false, error: '没有需要下发的变更' };
   const s = await findGm108();
   if (s.mode === 'boot') return { ok: false, error: '键盘处于 BOOT 救援模式, 禁止下发' };
   if (!s.present) return { ok: false, error: '未检测到键盘' };
   // 宏库是全局的、配置档可导入导出 => 可能出现绑定指向空槽, 下发前拦截
-  const libSlots = new Set(lib.map(m => m.slot));
+  const libSlots = new Set(effectiveLib.map(m => m.slot));
   const badBind = (cfg.overrides || []).find(o => o.action === 'macro' && !libSlots.has(o.slot | 0));
   if (badBind) return { ok: false, error: `格 ${badBind.cell} 绑定的宏槽 ${badBind.slot} 在宏库中不存在, 请先"管理宏库…"新建该槽或把该键改绑/恢复默认` };
   let seg, macroSeg = null;
   try {
     seg = buildKeymap(cfg);
-    if (plan.macrosChanged) macroSeg = buildMacroSegments(lib);
+    if (plan.macrosChanged) macroSeg = buildMacroSegments(effectiveLib);
   } catch (e) { return { ok: false, error: e.message }; }
   applying = true;
   watcher.pause();
@@ -184,10 +362,17 @@ ipcMain.handle('keymap:apply', async (_e, cfg, opts = {}) => {
       macro17Hex: macroSeg && macroSeg.seg17.toString('hex')
     });
     if (r.stuck) { suspectDeviceBusy = true; sawUnplugSinceSuspect = false; }
-    const doc = appliedAfter({ result: r, cfg, lib, prevDoc });
-    if (doc) { try { writeAppliedDoc(appliedFile, doc); } catch {} }
-    if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck, unknown: !!(doc && doc.unknown) };
-    return { ok: true, changed: plan.changed, macros: !!macroSeg, full: plan.full };
+    let warn = null;
+    if (r.ok && opts.clearMacros) {
+      try { macroStore.save([]); } catch (e) { warn = '键盘已清空宏，但本地宏库清理失败: ' + e.message; }
+    }
+    const doc = appliedAfter({ result: r, cfg, lib: effectiveLib, prevDoc, macrosWritten: !!macroSeg });
+    if (doc) {
+      try { writeAppliedDoc(appliedFile, doc); }
+      catch (e) { warn = (warn ? warn + '；' : '') + '本地状态文件写入失败: ' + e.message; }
+    }
+    if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck, unknown: !!(doc && doc.unknown), warn };
+    return { ok: true, changed: plan.changed, macros: !!macroSeg, full: plan.full, warn };
   } finally {
     applying = false;
     watcher.resume();

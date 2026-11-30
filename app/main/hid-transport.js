@@ -27,7 +27,7 @@ function openDevice(devPath) {
 function openHint(e) {
   const raw = (e && e.message) || String(e);
   if (process.platform === 'darwin' && /0xE00002C1/i.test(raw)) {
-    return raw + ' —— macOS 拒绝了打开请求。若非独占打开已生效, 请到 系统偏好设置 → 安全性与隐私 → 隐私 → 输入监控, '
+    return raw + ' —— macOS 拒绝了打开请求。若非独占打开已生效, 请到 macOS 13+「系统设置 → 隐私与安全性 → 输入监控」(macOS 12 及更早:「系统偏好设置 → 安全性与隐私 → 隐私 → 输入监控」), '
       + '勾选启动本工具的 App (打包 App 就勾 GANSS GM108 Remap), 然后完全退出该 App 再重新打开。';
   }
   return raw;

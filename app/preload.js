@@ -8,6 +8,9 @@ const subscribe = (ch, map) => (cb) => {
 };
 
 contextBridge.exposeInMainWorld('api', {
+  getConstants: () => ipcRenderer.invoke('app:constants'),
+  setDirtyState: (dirty) => ipcRenderer.send('app:dirty-state', !!dirty),
+
   getDeviceStatus: () => ipcRenderer.invoke('device:get-status'),
   onDeviceChanged: subscribe('device:changed', a => [a[0]]),
   getFirmwareVersion: () => ipcRenderer.invoke('device:version'),
@@ -28,5 +31,12 @@ contextBridge.exposeInMainWorld('api', {
   listMacros: () => ipcRenderer.invoke('macro:list'),
   saveMacros: (slots) => ipcRenderer.invoke('macro:save', slots),
   checkMacros: (slots) => ipcRenderer.invoke('macro:check', slots),
-  macroRefs: (slot) => ipcRenderer.invoke('macro:refs', slot)
+  macroRefs: (slot) => ipcRenderer.invoke('macro:refs', slot),
+  exportMacros: (slots) => ipcRenderer.invoke('macro:export', slots),
+  importMacros: () => ipcRenderer.invoke('macro:import'),
+  mergeMacros: (existing, incoming, mode) => ipcRenderer.invoke('macro:merge', existing, incoming, mode),
+
+  exportBundle: (cfg, opts) => ipcRenderer.invoke('bundle:export', cfg, opts || {}),
+  importBundle: () => ipcRenderer.invoke('bundle:import'),
+  importGkdb: () => ipcRenderer.invoke('gkdb:import')
 });

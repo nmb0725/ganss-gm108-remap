@@ -13,6 +13,24 @@
       default: return String(o.action);
     }
   }
-  if (typeof module === 'object' && module.exports) module.exports = { entrySig };
-  else root.entrySig = entrySig;
+
+  // 宏库线上签名: 按槽号排序, 只取影响线协议的字段 (slot + steps); 仅改宏名不算变更
+  function macroLibSig(slots) {
+    const norm = [...(slots || [])]
+      .sort((a, b) => (a.slot | 0) - (b.slot | 0))
+      .map(m => ({
+        slot: m.slot | 0,
+        steps: (m.steps || []).map(s => (
+          s.wait != null
+            ? { wait: s.wait | 0 }
+            : s.mouse
+              ? { mouse: s.mouse, down: s.down ? 1 : 0, delay: s.delay | 0 }
+              : { hid: s.hid | 0, down: s.down ? 1 : 0, delay: s.delay | 0 }
+        ))
+      }));
+    return JSON.stringify(norm);
+  }
+
+  if (typeof module === 'object' && module.exports) module.exports = { entrySig, macroLibSig };
+  else { root.entrySig = entrySig; root.macroLibSig = macroLibSig; }
 })(typeof window !== 'undefined' ? window : globalThis);

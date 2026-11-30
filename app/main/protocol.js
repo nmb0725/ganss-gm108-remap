@@ -30,6 +30,7 @@ const MACRO_BLOCKS = 13;
 const MACRO_MAX_BLOCKS = 17;
 const macroBlocksFor = end => Math.ceil(end / BLOCK_BYTES) + 1;
 const MACRO_DATA_END_MAX = (MACRO_MAX_BLOCKS - 1) * BLOCK_BYTES; // 1024
+const MACRO_POOL_BYTES = MACRO_DATA_END_MAX - MACRO_POOL; // 624
 // 04 17 段第 1 字节: 1..13 个宏时恒为 0x0a (cap_m_size.log 13 次"情景模式→确定"全部如此), 不是宏数量
 const MACRO17_BYTE0 = 0x0a;
 // 单条延时记录可表示 0x0FFFFFFF ms; 老软件界面上限 99999999 (8 位)。更长的等待由编码器拆成多条记录
@@ -300,7 +301,7 @@ function readFirmwareVersion(dev) {
 
 module.exports = {
   SEG_BYTES, N_BLOCKS, BLOCK_BYTES, MIN_CELL, MAX_CELL,
-  MACRO_SLOTS, MACRO_SEG_BYTES, MACRO_BLOCKS, MACRO_MAX_BLOCKS, MACRO_DATA_END_MAX, MAX_DELAY_MS, macroBlocksFor, macroHeaderFor,
+  MACRO_SLOTS, MACRO_POOL, MACRO_POOL_BYTES, MACRO_SEG_BYTES, MACRO_BLOCKS, MACRO_MAX_BLOCKS, MACRO_DATA_END_MAX, MAX_DELAY_MS, macroBlocksFor, macroHeaderFor,
   CMD, ProtocolAbort, buildKeymap, buildMacroSegments, splitBlocks, verifyResp, entrySig, MACRO_MOUSE,
   runKeymapSession, runMacroWriteSession, probeHeartbeat, readFirmwareVersion
 };

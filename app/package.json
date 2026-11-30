@@ -7,7 +7,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "test": "node --test test/protocol.test.js test/review-issues.test.js test/main-modules.test.js",
+    "test": "node --test test/protocol.test.js test/review-issues.test.js test/main-modules.test.js test/gkdb-and-bundle.test.js test/renderer-logic.test.js",
     "dist": "electron-builder --win portable --publish never",
     "dist:mac": "electron-builder --mac dir --publish never",
     "dist:local": "electron-builder --win portable --config.win.signAndEditExecutable=false --publish never"

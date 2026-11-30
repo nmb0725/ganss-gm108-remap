@@ -106,6 +106,109 @@ function setCell(config, cell, action, target) {
 
 // 宏库: 设备全局(不随配置档走), 独立存档 <file> = [{slot, name, steps:[{hid|mouse, down, delay}]}]
 const MACRO_SCHEMA = 1;
+const BUNDLE_SCHEMA = 1;
+
+function normalizeMacroEntry(m) {
+  if (!m || typeof m !== 'object') throw new Error('宏条目不是对象');
+  if (!Number.isInteger(m.slot) || m.slot < 0 || m.slot >= 100) throw new Error(`宏槽号无效: ${m.slot}`);
+  if (!Array.isArray(m.steps) || !m.steps.length) throw new Error(`槽 ${m.slot} 缺少步骤`);
+  const name = typeof m.name === 'string' && m.name.trim() ? m.name.trim().slice(0, 32) : `宏${m.slot}`;
+  return { slot: m.slot, name, steps: m.steps };
+}
+
+function validateMacroList(slots) {
+  if (!Array.isArray(slots)) throw new Error('宏库必须是数组');
+  const norm = slots.map(normalizeMacroEntry).sort((a, b) => a.slot - b.slot);
+  require('./protocol').buildMacroSegments(norm);
+  return norm;
+}
+
+function exportMacroLibraryText(slots) {
+  return JSON.stringify({ schema: MACRO_SCHEMA, kind: 'macro-library', slots: slots || [] }, null, 1);
+}
+
+function importMacroLibraryText(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('导入文件不是合法 JSON: ' + e.message); }
+  if (!raw || typeof raw !== 'object') throw new Error('宏库文件内容无效');
+  if (raw.schema !== MACRO_SCHEMA) throw new Error(`宏库 schema 版本 ${raw.schema} 与当前 ${MACRO_SCHEMA} 不兼容`);
+  const slots = raw.slots != null ? raw.slots : raw.macros;
+  return validateMacroList(slots);
+}
+
+function exportBundleText(cfg, lib, { allMacros = false } = {}) {
+  const usedSlots = new Set((cfg.overrides || []).filter(o => o.action === 'macro').map(o => o.slot | 0));
+  const macros = allMacros ? (lib || []) : (lib || []).filter(m => usedSlots.has(m.slot | 0));
+  return JSON.stringify({ schema: BUNDLE_SCHEMA, kind: 'gm108-bundle', profile: cfg, macros }, null, 1);
+}
+
+function importBundleText(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('配置包不是合法 JSON: ' + e.message); }
+  if (!raw || typeof raw !== 'object') throw new Error('配置包内容无效');
+  if (raw.schema !== BUNDLE_SCHEMA) throw new Error(`配置包 schema 版本 ${raw.schema} 与当前 ${BUNDLE_SCHEMA} 不兼容`);
+  if (!raw.profile || typeof raw.profile !== 'object') throw new Error('配置包缺少 profile 字段');
+  const macros = validateMacroList(raw.macros || []);
+  let badName = false, badNameError = null, profile;
+  try {
+    profile = validateConfig(raw.profile);
+  } catch (e) {
+    if (e.code === 'BAD_NAME') {
+      badName = true;
+      badNameError = e.message;
+      profile = validateConfig(raw.profile, { requireName: false });
+    } else {
+      throw e;
+    }
+  }
+  return { profile, macros, badName, error: badNameError };
+}
+
+// 合并宏库:
+//   mode='replace' => 完全替换 (slotMap 为原槽映射)
+//   mode='merge'   => 保留现有宏, 遇冲突槽位自动分配最低空闲槽位 (0..99), 返回 { slots, slotMap, remapped }
+function mergeMacros(existingLib, incomingSlots, mode = 'merge') {
+  const incoming = validateMacroList(incomingSlots);
+  const slotMap = new Map();
+  if (mode === 'replace') {
+    for (const m of incoming) slotMap.set(m.slot, m.slot);
+    return { slots: incoming, slotMap, remapped: 0 };
+  }
+  const existing = (existingLib || []).map(m => ({ ...m }));
+  const used = new Set(existing.map(m => m.slot | 0));
+  const allocFree = () => {
+    for (let s = 0; s < 100; s++) if (!used.has(s)) { used.add(s); return s; }
+    throw new Error('宏槽已满 (100 槽), 无法继续合并');
+  };
+  const out = [...existing];
+  let remapped = 0;
+  for (const m of incoming) {
+    let targetSlot = m.slot | 0;
+    if (used.has(targetSlot)) {
+      targetSlot = allocFree();
+      remapped++;
+    } else {
+      used.add(targetSlot);
+    }
+    slotMap.set(m.slot, targetSlot);
+    out.push({ slot: targetSlot, name: m.name, steps: m.steps });
+  }
+  out.sort((a, b) => a.slot - b.slot);
+  require('./protocol').buildMacroSegments(out);
+  return { slots: out, slotMap, remapped };
+}
+
+function remapMacroBindings(cfg, slotMap) {
+  if (!cfg || !Array.isArray(cfg.overrides) || !slotMap || !slotMap.size) return cfg;
+  const copy = JSON.parse(JSON.stringify(cfg));
+  for (const o of copy.overrides) {
+    if (o.action === 'macro' && slotMap.has(o.slot | 0)) {
+      o.slot = slotMap.get(o.slot | 0);
+    }
+  }
+  return copy;
+}
+
 class MacroStore {
   constructor(file) { this.file = file; fs.mkdirSync(path.dirname(file), { recursive: true }); }
   load() {
@@ -122,4 +225,9 @@ class MacroStore {
   }
 }
 
-module.exports = { SCHEMA, NAME_RE, ConfigStore, MacroStore, factoryDefault, validateConfig, computeDiff, setCell };
+module.exports = {
+  SCHEMA, MACRO_SCHEMA, BUNDLE_SCHEMA, NAME_RE,
+  ConfigStore, MacroStore, factoryDefault, validateConfig, computeDiff, setCell,
+  validateMacroList, exportMacroLibraryText, importMacroLibraryText,
+  exportBundleText, importBundleText, mergeMacros, remapMacroBindings
+};

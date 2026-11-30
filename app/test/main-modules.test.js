@@ -114,15 +114,21 @@ test('#Mac 排队期间前一个操作变成 wedged => 排队超时提示"拔插
 });
 
 test('#Mac 排队超时 => 限时返回失败, 前面的操作不结束时界面不会永远"写入中"', async () => {
-  const W = fakeWorkerCtor(() => {});              // 永不返回, 占住队列
+  let finishBlock;
+  const W = fakeWorkerCtor((w, m) => {
+    if (m.block) finishBlock = () => { w.emit('message', { id: m.id, ok: true }); w.emit('exit', 0); };
+    else setImmediate(() => { w.emit('message', { id: m.id, ok: true }); w.emit('exit', 0); });
+  });
   const run = createWorkerRunner({ WorkerCtor: W, workerFile: 'x', queueMs: 20 });
-  run('version', 'p', {}, 60000);                  // 长时间占着 (未超时)
+  const p1 = run('version', 'p', { block: true }, 60000); // 长时间占着 (未超时)
   await new Promise(r => setImmediate(r));
   const t0 = Date.now();
   const r = await run('apply', 'p', {}, 60000);
   assert.strictEqual(r.ok, false);
   assert.match(r.error, /排队/);
   assert.ok(Date.now() - t0 < 400, '应在排队超时后返回, 不能等 apply 自己的超时');
+  finishBlock();
+  await p1;
 });
 
 test('#4 进度消息 keymap-ok 后宏失败 => keymapMaybeApplied=true', async () => {
@@ -179,9 +185,23 @@ test('#5 planApply: 差异计算 (改目标=变更, 改回默认=变更, 仅改�
   assert.strictEqual(p.changed, 2); // cell2 恢复默认 + cell3 新禁用
 });
 
+test('planApply: 仅改宏名不算变更; forceKeymap 只强制键位而不强刷宏', () => {
+  const cfg = { overrides: [] };
+  const prev = { unknown: false, config: cfg, macros: [{ slot: 0, name: '旧名', steps: [{ hid: 4, down: 1, delay: 10 }] }] };
+  const renamed = [{ slot: 0, name: '新名', steps: [{ hid: 4, down: 1, delay: 10 }] }];
+  assert.strictEqual(A.planApply({ cfg, prevDoc: prev, lib: renamed }).nothing, true);
+
+  const pReset = A.planApply({ cfg, prevDoc: { unknown: false, config: cfg, macros: renamed }, lib: renamed, forceKeymap: true, forceMacros: false });
+  assert.strictEqual(pReset.nothing, false);
+  assert.strictEqual(pReset.forceKeymap, true);
+  assert.strictEqual(pReset.macrosChanged, false);
+});
+
 test('#4 appliedAfter: 成功=新基线; preflight 失败=不改; 其他失败/超时/部分成功=标记未知', () => {
   const cfg = { overrides: [] }, lib = [];
+  const prevMacros = [{ slot: 0, name: 'm', steps: [{ hid: 4, down: 1, delay: 0 }] }];
   assert.deepStrictEqual(A.appliedAfter({ result: { ok: true }, cfg, lib }).config, cfg);
+  assert.deepStrictEqual(A.appliedAfter({ result: { ok: true }, cfg, lib, prevDoc: { macros: prevMacros }, macrosWritten: false }).macros, prevMacros);
   assert.strictEqual(A.appliedAfter({ result: { ok: false, step: 'preflight' }, cfg, lib }), null);
   assert.strictEqual(A.appliedAfter({ result: { ok: false, step: 'status2' }, cfg, lib }).unknown, true);
   assert.strictEqual(A.appliedAfter({ result: { ok: false, stuck: true }, cfg, lib }).unknown, true);
