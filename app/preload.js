@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   listProfiles: () => ipcRenderer.invoke('cfg:list'),
   loadProfile: (name) => ipcRenderer.invoke('cfg:load', name),
   saveProfile: (cfg) => ipcRenderer.invoke('cfg:save', cfg),
+  saveProfilesBatch: (profiles) => ipcRenderer.invoke('cfg:save-batch', profiles),
   removeProfile: (name) => ipcRenderer.invoke('cfg:remove', name),
   factory: () => ipcRenderer.invoke('cfg:factory'),
   getApplied: () => ipcRenderer.invoke('cfg:applied'),

@@ -1,7 +1,7 @@
 {
   "name": "ganss-remap",
   "productName": "GANSS GM108 改键工具",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "GM108 可视化改键工具: 默认/禁用/改键 + 配置存档 + 安全下发",
   "main": "main/main.js",
   "private": true,
@@ -22,10 +22,12 @@
     "files": [
       "main/**/*",
       "renderer/**/*",
+      "build/icon.png",
       "preload.js",
       "package.json"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "portable",
@@ -39,6 +41,7 @@
       "artifactName": "GM108-Remap-${version}-portable.exe"
     },
     "mac": {
+      "icon": "build/icon.icns",
       "target": [
         {
           "target": "dir",

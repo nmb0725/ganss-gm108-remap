@@ -16,7 +16,7 @@ if (process.env.GM108_DISABLE_GPU === '1' || process.argv.includes('--disable-gp
 
 const { createDeviceMonitor } = require('./device-watcher');
 const {
-  ConfigStore, MacroStore, factoryDefault, validateConfig,
+  ConfigStore, MacroStore, factoryDefault, validateConfig, sanitizeProfileName,
   exportMacroLibraryText, importMacroLibraryText,
   exportBundleText, importBundleText, mergeMacros
 } = require('./config-store');
@@ -100,6 +100,7 @@ function createWindow() {
     minHeight: 560,
     center: true,
     title: 'GANSS GM108 改键工具',
+    icon: path.join(__dirname, '..', 'build', 'icon.png'),
     backgroundColor: '#16181d',
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload.js'),
@@ -195,6 +196,22 @@ ipcMain.handle('device:version', async () => {
 ipcMain.handle('cfg:list', () => store.list());
 ipcMain.handle('cfg:load', (_e, name) => store.load(name));
 ipcMain.handle('cfg:save', (_e, cfg) => { store.save(cfg); return true; });
+ipcMain.handle('cfg:save-batch', (_e, profiles) => {
+  const existing = store.list();
+  const saved = [], errors = [];
+  for (const p of (profiles || [])) {
+    try {
+      const name = sanitizeProfileName(p.name, existing);
+      const copy = { schema: 1, name, overrides: p.overrides || [] };
+      store.save(copy);
+      existing.push(name);
+      saved.push(name);
+    } catch (e) {
+      errors.push(`${p && p.name ? p.name : '?'}: ${e.message}`);
+    }
+  }
+  return { saved, errors };
+});
 ipcMain.handle('cfg:remove', (_e, name) => { store.remove(name); return true; });
 ipcMain.handle('cfg:factory', () => factoryDefault());
 ipcMain.handle('cfg:applied', () => {

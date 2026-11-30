@@ -68,16 +68,17 @@
     }
 
     function mmRenderList() {
+      const t = root.i18n ? root.i18n.t : k => k;
       const ul = $('mac-slots');
       ul.innerHTML = '';
       const items = macroLib.map(m => ({ slot: m.slot, name: m.name, steps: m.steps, saved: true }));
       if (mmSel != null && !macroLib.some(m => m.slot === mmSel)) {
-        items.push({ slot: mmSel, name: $('mac-name').value.trim() || '新宏 (未保存)', steps: [], saved: false });
+        items.push({ slot: mmSel, name: $('mac-name').value.trim() || t('macSlotEditing'), steps: [], saved: false });
       }
       items.sort((a, b) => a.slot - b.slot);
       if (!items.length) {
         const li = document.createElement('li');
-        li.className = 'empty-li'; li.textContent = '还没有宏';
+        li.className = 'empty-li'; li.textContent = t('macSlotEmpty');
         ul.appendChild(li);
       }
       for (const m of items) {
@@ -89,9 +90,9 @@
         const meta = document.createElement('span'); meta.className = 'm-meta';
         if (m.saved) {
           const b = boundCount(m.slot);
-          meta.textContent = `${m.steps.length} 步 · ${ML.fmtMs(ML.macroDuration(m.steps))}`;
-          if (b) { const sp = document.createElement('span'); sp.className = 'bound'; sp.textContent = ` · 绑定 ${b} 键`; meta.appendChild(sp); }
-        } else meta.textContent = '编辑中';
+          meta.textContent = t('macSlotMeta', { n: m.steps.length, dur: ML.fmtMs(ML.macroDuration(m.steps)) });
+          if (b) { const sp = document.createElement('span'); sp.className = 'bound'; sp.textContent = t('macSlotBound', { b }); meta.appendChild(sp); }
+        } else meta.textContent = t('macSlotEditing');
         li.append(no, nm, meta);
         li.addEventListener('click', async () => {
           if (m.slot === mmSel || mmRec) return;
@@ -102,7 +103,7 @@
       }
       const has = mmSel != null;
       $('mac-empty').hidden = has; $('mac-editor').hidden = !has;
-      if (has) $('mac-slot-tag').textContent = `槽 ${mmSel}`;
+      if (has) $('mac-slot-tag').textContent = t('macSlotTag', { slot: mmSel });
       const savedEntry = has && macroLib.some(m => m.slot === mmSel);
       $('mac-del').disabled = !!mmRec || !savedEntry;
       $('mac-dup').disabled = !!mmRec || !has || !mmDraft.length;
@@ -110,6 +111,7 @@
     }
 
     function mmRenderSteps() {
+      const trFn = root.i18n ? root.i18n.t : k => k;
       const tb = $('mac-steps').tBodies[0];
       tb.innerHTML = '';
       const rec = !!mmRec;
@@ -118,7 +120,7 @@
         const tr = document.createElement('tr');
         const td = document.createElement('td');
         td.className = 'empty'; td.colSpan = 7;
-        td.textContent = rec ? '正在录制… 在键盘上按键' : '还没有步骤 — 点"开始录制"在键盘上打一遍, 或用右侧工具添加步骤';
+        td.textContent = rec ? trFn('macStepsRecEmpty') : trFn('macStepsEmpty');
         tr.appendChild(td); tb.appendChild(tr);
       }
       const last = mmDraft.length - 1;
@@ -171,7 +173,7 @@
         cell('idx').textContent = i + 1;
         const pill = document.createElement('span');
         pill.className = 'pill ' + (isDelay ? 'delay' : st.down ? 'down' : 'up');
-        pill.textContent = isDelay ? '⏱ 延时' : st.down ? '↓ 按下' : '↑ 释放';
+        pill.textContent = isDelay ? trFn('evDelay') : st.down ? trFn('evDown') : trFn('evUp');
         cell('ev').appendChild(pill);
         const kc = cell('k');
         if (!isDelay) {
@@ -216,17 +218,17 @@
         const b = document.createElement('b'); b.textContent = val; sp.appendChild(b); sum.appendChild(sp);
       };
       const evs = mmDraft.filter(r => r.kind !== 'delay').length;
-      add('事件', String(evs));
-      add('总时长', ML.fmtMs(t));
-      if (steps) add('本宏占用', ML.stepsBytes(steps) + ' B');
-      else add('', '第一行不能是延时', true);
+      add(trFn('statEvents'), String(evs));
+      add(trFn('statDuration'), ML.fmtMs(t));
+      if (steps) add(trFn('statBytes'), ML.stepsBytes(steps) + ' B');
+      else add('', trFn('statFirstNotDelay'), true);
       const used = mmUpdateMeter();
-      if (used > macPoolBytes) add('', `宏库超出 ${used - macPoolBytes} B, 将无法保存`, true);
+      if (used > macPoolBytes) add('', trFn('statOverflow', { n: used - macPoolBytes }), true);
 
       const dirtyHint = $('mac-dirty-hint');
       if (dirtyHint) {
         const d = isDirty();
-        dirtyHint.textContent = d ? '● 未保存' : '';
+        dirtyHint.textContent = d ? trFn('macDirtyHint') : '';
         dirtyHint.className = 'dirty-hint' + (d ? ' warn' : '');
       }
       const dupBtn = $('mac-dup');
@@ -520,6 +522,7 @@
     });
 
     $('mac-import').addEventListener('click', async () => {
+      const trFn = root.i18n ? root.i18n.t : k => k;
       if (!await confirmDiscardMacro('导入宏库')) return;
       const r = await window.api.importMacros();
       if (!r) return;
@@ -528,13 +531,18 @@
       if (!incoming.length) return setStatus('导入文件中没有宏', 'err');
       let mode = 'merge';
       if (macroLib.length) {
-        const replace = await askDialog({
-          title: `导入 ${incoming.length} 个宏`,
-          bodyHTML: `当前本地已有 ${macroLib.length} 个宏。<br>点<b>「合并到空闲槽」</b>保留现有宏并自动分配冲突槽位；或直接替换现有宏库？`,
-          okText: '合并到空闲槽',
+        const bodyHTML = `<p>当前本地已有 <b>${macroLib.length}</b> 个宏，请选择导入方式：</p>`
+          + `<label class="modal-check"><input type="radio" name="mac-imp-mode" value="merge" checked /> ${trFn('macroImpModeMerge')}</label>`
+          + `<label class="modal-check"><input type="radio" name="mac-imp-mode" value="replace" /> ${trFn('macroImpModeReplace')}</label>`;
+        const ok = await askDialog({
+          title: trFn('macroImpTitle', { n: incoming.length }),
+          bodyHTML,
+          okText: trFn('macroImpBtn'),
           danger: false
         });
-        if (!replace) return;
+        if (!ok) return;
+        const picked = document.querySelector('input[name="mac-imp-mode"]:checked');
+        if (picked && picked.value === 'replace') mode = 'replace';
       }
       const res = await window.api.mergeMacros(macroLib, incoming, mode);
       if (!res.ok) return setStatus('合并宏库失败: ' + res.error, 'err');
@@ -543,7 +551,7 @@
       macroLib = res.slots;
       mmEdit(macroLib.length ? macroLib[0].slot : null);
       if (onLibChanged) onLibChanged(macroLib);
-      setStatus(`已导入 ${incoming.length} 个宏${res.remapped ? ` (${res.remapped} 个因槽位冲突已自动重映射)` : ''}`, 'ok');
+      setStatus(`已导入 ${incoming.length} 个宏${mode === 'replace' ? ' (已替换本地宏库)' : res.remapped ? ` (${res.remapped} 个因槽位冲突已自动重映射)` : ''}`, 'ok');
     });
 
     // 键盘事件处理 (由 app.js 统一分发或在 document 上处理)

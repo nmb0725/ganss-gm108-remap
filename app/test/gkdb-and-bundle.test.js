@@ -107,3 +107,21 @@ test('配置包导出导入: 仅打包引用到的宏并支持 BAD_NAME 容错',
   const badRes = CS.importBundleText(badNameBundle);
   assert.strictEqual(badRes.badName, true);
 });
+
+test('sanitizeProfileName & 应用图标魔数校验', () => {
+  assert.strictEqual(CS.sanitizeProfileName('Profile 0 / test!', []), 'Profile_0_test');
+  assert.strictEqual(CS.sanitizeProfileName('!!!', []), 'Profile');
+  assert.strictEqual(CS.sanitizeProfileName('游戏', ['游戏', '游戏_2']), '游戏_3');
+  assert.ok(CS.sanitizeProfileName('A'.repeat(40), ['A'.repeat(32)]).length <= 32);
+
+  const buildDir = path.join(__dirname, '..', 'build');
+  const png = fs.readFileSync(path.join(buildDir, 'icon.png'));
+  assert.strictEqual(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const ico = fs.readFileSync(path.join(buildDir, 'icon.ico'));
+  assert.strictEqual(ico.readUInt16LE(0), 0);
+  assert.strictEqual(ico.readUInt16LE(2), 1);
+  assert.strictEqual(ico.readUInt16LE(4), 5);
+  const icns = fs.readFileSync(path.join(buildDir, 'icon.icns'));
+  assert.strictEqual(icns.subarray(0, 4).toString('ascii'), 'icns');
+  assert.strictEqual(icns.readUInt32BE(4), icns.length);
+});

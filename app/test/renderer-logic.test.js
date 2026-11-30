@@ -73,8 +73,13 @@ test('macro-logic: 录制规范化 / 批量延时 / 插入 / 拖拽重排 / 组�
   assert.strictEqual(trimmed[trimmed.length - 1].delay, 0);
 });
 
-test('i18n: 中英文词典 key 完全对齐', () => {
+test('i18n: 中英文词典 key 完全对齐且值非空', () => {
   const zhKeys = Object.keys(DICT.zh).sort();
   const enKeys = Object.keys(DICT.en).sort();
   assert.deepStrictEqual(zhKeys, enKeys);
+  assert.ok(zhKeys.length >= 100);
+  for (const k of zhKeys) {
+    assert.ok(typeof DICT.zh[k] === 'string' && DICT.zh[k].length > 0, `zh.${k}`);
+    assert.ok(typeof DICT.en[k] === 'string' && DICT.en[k].length > 0, `en.${k}`);
+  }
 });

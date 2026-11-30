@@ -209,6 +209,21 @@ function remapMacroBindings(cfg, slotMap) {
   return copy;
 }
 
+// 规范化配置档名并去重 (用于 .gkdb 批量导入等), 确保满足 NAME_RE 且不覆盖现有配置
+function sanitizeProfileName(raw, existingNames = []) {
+  const used = new Set(existingNames || []);
+  let base = String(raw || '').trim().replace(/[^0-9A-Za-z_\u4e00-\u9fa5\s-]+/g, '').replace(/\s+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+  if (!base) base = 'Profile';
+  base = base.slice(0, 32);
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const suffix = '_' + i;
+    const cand = base.slice(0, 32 - suffix.length) + suffix;
+    if (!used.has(cand)) return cand;
+  }
+  return ('Profile_' + Date.now()).slice(0, 32);
+}
+
 class MacroStore {
   constructor(file) { this.file = file; fs.mkdirSync(path.dirname(file), { recursive: true }); }
   load() {
@@ -227,7 +242,7 @@ class MacroStore {
 
 module.exports = {
   SCHEMA, MACRO_SCHEMA, BUNDLE_SCHEMA, NAME_RE,
-  ConfigStore, MacroStore, factoryDefault, validateConfig, computeDiff, setCell,
+  ConfigStore, MacroStore, factoryDefault, validateConfig, computeDiff, setCell, sanitizeProfileName,
   validateMacroList, exportMacroLibraryText, importMacroLibraryText,
   exportBundleText, importBundleText, mergeMacros, remapMacroBindings
 };
