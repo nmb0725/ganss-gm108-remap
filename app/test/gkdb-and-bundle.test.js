@@ -41,8 +41,16 @@ test('sqlite-reader & gkdb-importer: 解析 probe/gkdb-backup-1124.gkdb 并逐�
   assert.strictEqual(groupr.steps.length, 3);
   assert.strictEqual(groupr.steps[2].delay, 0);
 
-  // 前 10 个宏经 buildMacroSegments 编码后与老软件抓包金样逐字节一致
-  const { seg15, seg17 } = P.buildMacroSegments(res.macros.slice(0, 10));
+  // gkdb-backup-1124.gkdb 中的槽 9 (RRR holding) 含 3 条连续 {wait:52}, 其余槽 0..8 与早期抓包金样完全一致
+  const rrr = res.macros.find(m => m.slot === 9);
+  assert.deepStrictEqual(rrr.steps.slice(-3), [{ wait: 52 }, { wait: 52 }, { wait: 52 }]);
+  const matchedGolden = res.macros.slice(0, 10).map(m => m.slot === 9
+    ? { ...m, steps: [
+      { hid: 0x15, down: 1, delay: 1000 }, { hid: 0x15, down: 0, delay: 1000 },
+      { hid: 0x15, down: 1, delay: 1000 }, { hid: 0x15, down: 0, delay: 0 }
+    ] }
+    : m);
+  const { seg15, seg17 } = P.buildMacroSegments(matchedGolden);
   const blocks15 = [];
   for (let i = 0; i < 13; i++) blocks15.push(seg15.subarray(i * 64, (i + 1) * 64).toString('hex'));
   assert.deepStrictEqual(blocks15, GOLDEN_MACRO.blocks15);

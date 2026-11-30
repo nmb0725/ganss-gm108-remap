@@ -43,12 +43,10 @@
     return c ? c.label : '0x' + Number(hid).toString(16);
   }
 
-  // 窄键帽紧凑展示: 把 "Ctrl + Shift + Esc" 压缩为 "C+S+Esc", 保留完整文本在 SVG <title>
+  // 窄键帽紧凑展示: 把 "Ctrl + Shift + Esc" 压缩为 "^⇧Esc", 保留完整文本在 SVG <title>
   function compactTargetLabel(target, keyWidth = 1) {
     if (!target) return '';
     const s = String(target).trim();
-    const maxLen = Math.max(6, Math.round((keyWidth || 1) * 6.5));
-    if (s.length <= maxLen) return s;
     const shortMap = {
       '右Ctrl': 'R^', 'Ctrl': '^', '右Alt': 'R⌥', 'Alt': '⌥', 'Option': '⌥',
       '右Shift': 'R⇧', 'Shift': '⇧', '右Win': 'R⌘', 'Win': '⌘', 'Cmd': '⌘',
@@ -57,7 +55,9 @@
       '调度中心 (Mission Control)': '调度中心', '启动台 (Launchpad)': '启动台',
       '地球键 🌐 (切换输入法)': '🌐输入法', '屏幕亮度 + (消费者码)': '亮度+', '屏幕亮度 − (消费者码)': '亮度−'
     };
-    if (shortMap[s]) return shortMap[s];
+    if ((keyWidth || 1) <= 1.25 && shortMap[s]) return shortMap[s];
+    const maxLen = Math.max(6, Math.round((keyWidth || 1) * 6.5));
+    if (s.length <= maxLen) return s;
     let c = s
       .replace(/右Ctrl\s*\+\s*/g, 'R^')
       .replace(/Ctrl\s*\+\s*/g, '^')
