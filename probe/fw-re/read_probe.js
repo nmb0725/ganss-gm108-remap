@@ -16,6 +16,7 @@ const NOHS = args.includes('--nohs');      // 跳过 ab 握手
 const RESEND = args.includes('--resend');  // 每次 GET 前重发读命令
 const FULL = args.includes('--full');      // 打印整块 64B
 const DELAY = parseInt(arg('--delay', '20'), 10); // GET 间隔 ms
+const AA = args.includes('--aa55');        // 打印每块内所有 AA55 位置
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const hex = b => Buffer.from(b).toString('hex').replace(/(..)/g, '$1 ').trim();
 
@@ -69,7 +70,11 @@ function roundtrip(dev, payload, label) {
       const payload = r.slice(1);
       blocks.push(Buffer.from(payload));
       const tail = payload.slice(-4);
-      if (FULL) console.log(`  GET#${i}: ${hex(payload)}`);
+      if (AA) {
+        const pos = [];
+        for (let k = 0; k + 1 < payload.length; k++) if (payload[k] === 0xAA && payload[k + 1] === 0x55) pos.push(k);
+        console.log(`  GET#${i}: aa55@[${pos.join(',')}]  head=${hex(payload.slice(0, 8))}  last2=${hex(payload.slice(-2))}`);
+      } else if (FULL) console.log(`  GET#${i}: ${hex(payload)}`);
       else console.log(`  GET#${i}: ${hex(payload.slice(0, 16))} ... ${hex(tail)}  (aa55@end=${tail[2] === 0xaa && tail[3] === 0x55})`);
       if (r) { blocks.push(Buffer.from(payload)); }
       await sleep(DELAY);
