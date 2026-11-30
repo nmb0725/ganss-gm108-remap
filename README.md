@@ -18,7 +18,8 @@ GANSS GM108 机械键盘的开源改键 / 键位配置工具。基于 Electron +
 - **直接映射组合键**: 可以把一个键直接设成 Ctrl+A、Win+Shift+S 等组合键。官方老软件的单键映射不支持组合键, 只能录宏代替。(已实机确认可用。)
 - **macOS 功能键与键帽标识**: 预设屏幕亮度、推出、调度中心、启动台、地球键, 以及 Spotlight、截图、锁屏等常用 Mac 快捷键 (老软件没有), 并支持顶栏切换 `Win/Alt` 与 `⌘/⌥` 标识。已在 Mac 上实机确认可用。
 - **场景模板 / 两键互换 / 已改键清单**: 内置 macOS 适配、开发者 (Caps→Esc / HHKB)、游戏防误触模板; 支持一键互换两键、查看全部改动并跳转定位、以及配置档之间差异对比。
-- **宏库**: 录制按键及鼠标点击/滚轮, 支持选中行后插入、拖拽排序、`+ 组合键` 自动展开、克隆宏, 以及批量统一延时 / `0.5×` / `2×` / 清尾延时; 支持独立导出/导入宏库 (合并自动重映射冲突槽位, 或替换)。宏存放在键盘里, 所有配置档共用。
+- **从键盘读取**: 一键把键盘里**当前实际生效**的改键与宏读回来（`04 10` / `04 14`），用于换电脑、被别的软件改过、或不确定键盘状态时对齐视图与基准，读取过程带 32-bit 校验和校验。
+- **宏库**: 录制按键及鼠标点击/滚轮, 支持选中行后插入、拖拽排序、`+ 组合键` 自动展开、克隆宏, 以及批量统一延时 / `0.5×` / `2×` / 清尾延时; 支持独立导出/导入宏库 (合并自动重映射冲突槽位, 或替换)。宏存放在键盘里, 所有配置档共用; 容量上限 47 块（约 2544 B 数据池, 实测可写可读）。
 - **配置档、配置包与老软件迁移**: 新建 / 复制 / 保存 / 另存为 / 删除 / 导入 / 导出 (JSON), 支持打包导出/导入含关联宏的**配置包**, 并支持直接从官方老软件 `GamingKeyboard.gkdb` 导入配置档 (含批量另存) 与宏库。
 - **内置按键测试器**: 无需切出应用即可实时验证改键、组合键、F13–F19 等实际触发的键码与间隔。
 - **草稿 → 写入**: 界面上的修改只是草稿, 点"写入到键盘"才真正写入; 写入前列出所有变更, 写入期间拦截关闭窗口。
@@ -123,7 +124,8 @@ An open-source key remapping tool for the **GANSS GM108** mechanical keyboard, b
 - **Direct combo mapping**: map a single key straight to a combo such as Ctrl+A or Win+Shift+S. The official legacy software cannot do this in its key mapping and only offers recording a macro instead. (Confirmed working on the device.)
 - **macOS function keys & labels**: presets for display brightness, Eject, Mission Control, Launchpad and the Globe key, plus common Mac shortcuts such as Spotlight, screenshots and lock screen (not in the legacy software), with a toggleable `Win/Alt` ↔ `⌘/⌥` keycap display. Confirmed working on a Mac.
 - **Presets / Key Swap / Changes & Diff**: built-in templates (macOS, Developer, Gaming), one-click swap between any two keys, full changes overview with jump-to-key, and diff view against saved profiles or keyboard state.
-- **Macro library**: record key sequences and optional mouse clicks/wheel, drag-and-drop reorder, insert after selected step, auto-expand `+ Combo`, clone macros, batch delay tools (`Set All` / `0.5×` / `2×` / `Trim Tail`), and export/import macro libraries (merge with automatic conflict remapping, or replace). Macros are stored in the keyboard and shared by all profiles.
+- **Read from keyboard**: one click pulls back the remaps and macros **currently active on the keyboard** (`04 10` / `04 14`), so you can resync the view and baseline after switching computers or after another tool changed the keyboard. Reads are validated with a 32-bit checksum.
+- **Macro library**: record key sequences and optional mouse clicks/wheel, drag-and-drop reorder, insert after selected step, auto-expand `+ Combo`, clone macros, batch delay tools (`Set All` / `0.5×` / `2×` / `Trim Tail`), and export/import macro libraries (merge with automatic conflict remapping, or replace). Macros are stored in the keyboard and shared by all profiles; capacity is 47 blocks (~2544 B data pool, write+read verified).
 - **Profiles, Bundles & Legacy `.gkdb` Import**: new / clone / save / save-as / delete / import / export (JSON), export/import **Bundles** (profile + used macros), and direct import of profiles (including batch save) and macros from legacy `GamingKeyboard.gkdb` databases.
 - **Built-in Key Tester**: verify remaps, combos, and F13–F19 live inside the app without switching windows.
 - **Draft → write**: edits are drafts until you click **Write to keyboard**; all changes are listed for confirmation first, and window close is blocked while writing.
