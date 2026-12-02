@@ -39,7 +39,7 @@
       btnDel: '删除',
       btnBundleExport: '导出配置包…',
       btnBundleImport: '导入配置包…',
-      btnGkdbImport: '从老软件 .gkdb 导入…',
+      btnGkdbImport: '.gkdb 文件导入…',
       btnSave: '保存',
       btnSaveAs: '另存为…',
       btnPresets: '场景模板',
