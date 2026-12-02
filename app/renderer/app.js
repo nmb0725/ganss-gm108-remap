@@ -96,7 +96,7 @@ const macroEditor = window.createMacroEditor({
   $, askDialog, setStatus, esc, keyNameByCell,
   getCurrentProfile: () => currentProfile,
   onLibChanged: () => { populateMacroPick(); refreshAllFaces({ config, macLabels }); markDirty(); },
-  onDirtyChanged: () => { syncDirtyToMain(); }
+  onDirtyChanged: () => { markDirty(); }
 });
 macroEditor.bindHost({
   getOverrides: () => (config && config.overrides) || [],
@@ -237,6 +237,12 @@ let shortcutPick = null, mousePick = null, mediaPick = null, comboCap = null;
 $('win-preset').addEventListener('change', e => {
   const v = e.target.value;
   if (!v) { shortcutPick = null; return; }
+  if (v.startsWith('sys|')) {
+    const [, code, target] = v.split('|');
+    shortcutPick = { system: code, target };
+    setStatus('已选系统电源键: ' + target + ' — 点"应用到草稿"', 'ok');
+    return;
+  }
   const [mod, hid, target] = v.split('|');
   shortcutPick = { mod: Number(mod), hid: Number(hid), target };
   setStatus('已选快捷键: ' + target + ' — 点"应用到草稿"', 'ok');
@@ -403,6 +409,11 @@ function selectKey(k, g) {
       fnSel = 'shortcut'; $('win-preset').value = opt.value;
       const [m, h, t] = opt.value.split('|'); shortcutPick = { mod: +m, hid: +h, target: t };
     }
+  } else if (act === 'system' && ov) {
+    const opt = [...$('win-preset').options].find(o => o.value && o.value.startsWith(`sys|${ov.code}|`));
+    fnSel = 'shortcut';
+    if (opt) $('win-preset').value = opt.value;
+    shortcutPick = { system: ov.code, target: ov.target || (opt ? opt.value.split('|')[2] : ov.code) };
   }
   renderFnPanel();
   $('btn-apply-key').disabled = !editable;
@@ -439,7 +450,9 @@ $('btn-apply-key').addEventListener('click', () => {
     entry = { cell: selKey.cell, action: 'media', usage: mediaPick.usage, target: mediaPick.target };
   } else if (act === 'shortcut') {
     if (!shortcutPick) { setStatus('请先选择一个快捷键', 'err'); return; }
-    entry = { cell: selKey.cell, action: 'remap', target: shortcutPick.target, mod: shortcutPick.mod, hid: shortcutPick.hid };
+    entry = shortcutPick.system
+      ? { cell: selKey.cell, action: 'system', code: shortcutPick.system, target: shortcutPick.target }
+      : { cell: selKey.cell, action: 'remap', target: shortcutPick.target, mod: shortcutPick.mod, hid: shortcutPick.hid };
   } else if (act === 'combo') {
     if (!comboCap || !comboCap.keys.length) { setStatus('请先在输入框依次按下 1~3 个键', 'err'); return; }
     entry = { cell: selKey.cell, action: 'combo', keys: comboCap.keys, target: comboCap.target };
@@ -465,15 +478,21 @@ $('btn-apply-key').addEventListener('click', () => {
 });
 
 // ---- 状态栏 / 差异 ----
+const effectiveMacroState = () => {
+  const prev = macroEditor.previewEffectiveLib();
+  const lib = (prev && prev.ok) ? prev.lib : macroEditor.getLib();
+  return { prev, lib };
+};
 const libDirty = () => {
-  const lib = macroEditor.getLib();
+  const { prev, lib } = effectiveMacroState();
+  if (prev && prev.dirty && !prev.ok) return true;
   return appliedMacros === undefined
     ? lib.length > 0
     : macroLibSig(lib) !== macroLibSig(appliedMacros || []);
 };
 
 function markDirty() {
-  const n = diffList().length, md = libDirty(), lib = macroEditor.getLib();
+  const n = diffList().length, md = libDirty(), { lib } = effectiveMacroState();
   const macTxt = !md ? '' : appliedMacros === undefined ? i18n.t('diffSummaryMacUnsync', { n: lib.length }) : i18n.t('diffSummaryMacCount', { n: lib.length });
   $('diff-summary').textContent =
     (n ? i18n.t('diffSummaryPending', { n }) : '') + (macTxt ? (n ? ' + ' : (appliedMacros === undefined ? '' : (i18n.getLang() === 'en' ? 'Pending: ' : '待下发变更: '))) + macTxt : '');
@@ -483,6 +502,7 @@ function markDirty() {
   $('apply-btn').disabled = !((n || md || appliedUnknown) && canWrite);
   $('btn-read-kb').disabled = !canWrite;
   $('btn-factory').disabled = !canWrite;
+  document.querySelectorAll('.btn-diag').forEach(b => { b.disabled = !canWrite; });
   if (appliedUnknown) $('diff-summary').textContent = i18n.t('diffSummaryUnknown');
   $('cur-profile').textContent = currentProfile || i18n.t('currentKbState');
   const state = appliedUnknown ? 'unknown' : (n || md) ? 'diff' : 'ok';
@@ -508,31 +528,54 @@ $('help').addEventListener('click', e => { if (e.target === $('help')) $('help')
 
 // ---- 下发确认 ----
 const actLabel = o => o.action === 'disable' ? i18n.t('actDisable') : o.action === 'default' ? i18n.t('actDefault')
-  : ({ remap: i18n.t('actPrefixRemap'), mouse: i18n.t('actPrefixMouse'), media: i18n.t('actPrefixMedia'), combo: i18n.t('actPrefixCombo'), macro: i18n.t('actPrefixMacro') })[o.action] + (o.target || '') +
+  : ({ remap: i18n.t('actPrefixRemap'), mouse: i18n.t('actPrefixMouse'), media: i18n.t('actPrefixMedia'), combo: i18n.t('actPrefixCombo'), macro: i18n.t('actPrefixMacro'), system: i18n.t('actPrefixSystem') })[o.action] + (o.target || '') +
     (o.action === 'macro' && o.mode === 1 ? ` (×${o.loop})` : o.action === 'macro' && o.mode === 2 ? ` (${i18n.t('macroMode2')})` : '');
 
 $('apply-btn').addEventListener('click', async () => {
   if (busy) return;
-  const diff = diffList(), lib = macroEditor.getLib();
+  if (macroEditor.isDirty()) {
+    macroEditor.mmStopRec();
+    const prev = macroEditor.previewEffectiveLib();
+    if (!prev.ok) {
+      setStatus('宏未保存: ' + prev.error, 'err');
+      return;
+    }
+    const chk = await window.api.checkMacros(prev.lib);
+    if (!chk.ok) {
+      setStatus('宏未保存: ' + chk.error + ' — 请删减步骤或删除不用的宏', 'err');
+      return;
+    }
+  }
+  const diff = diffList(), { lib } = effectiveMacroState(), macUnsaved = macroEditor.isDirty();
   if (!diff.length && !libDirty() && !appliedUnknown) return;
   const unverified = diff.filter(o => { const k = keyByCell.get(o.cell); return k && k.conf !== 'v' && o.change === 'set'; });
   const fnTouched = diff.some(o => o.cell === FN_CELL && o.change === 'set');
+  let verifyPref = true;
+  try { const v = localStorage.getItem('gm108-verify-after-write'); if (v !== null) verifyPref = v === '1'; } catch {}
   const body = (appliedUnknown ? '<div class="chg warn">键盘当前状态未知, 本次将<b>全量写入</b>当前配置的全部按键与宏库。</div>' : '') +
     diff.map(o => {
       const k = keyByCell.get(o.cell);
       const warn = k && k.conf !== 'v' && o.change === 'set' ? ' <span class="warn">⚠ 推断格号</span>' : '';
       return `<div class="chg">#${o.cell} ${esc(keyNameByCell.get(o.cell) || '未知键')} → ${esc(actLabel(o))}${warn}</div>`;
     }).join('') +
-    (libDirty() ? `<div class="chg">${appliedMacros === undefined ? '同步宏库' : '宏库更新'}: 共 ${lib.length} 个宏, 将写入键盘 (全局, 所有配置档共用)</div>` : '') +
+    (libDirty() ? `<div class="chg">${appliedMacros === undefined ? '同步宏库' : '宏库更新'}: 共 ${lib.length} 个宏${macUnsaved ? ' (含当前编辑中的宏，将自动保存)' : ''}, 将写入键盘 (全局, 所有配置档共用)</div>` : '') +
     (unverified.length ? `<p class="warn">⚠ ${unverified.length} 个键的格号是按行规律推断的, 尚未实测, 可能作用到别的键。写入后请逐个试按确认。</p>` : '') +
     (fnTouched ? '<p class="warn">⚠ 你修改了 Fn 键: 禁用或改键后将失去整个 Fn 层 (含 Fn 组合功能), 只能用本工具恢复。</p>' : '') +
+    `<label class="modal-check"><input type="checkbox" id="apply-verify-after" ${verifyPref ? 'checked' : ''} /> ${esc(i18n.t('applyVerifyLabel'))}</label>` +
     '<p style="margin-top:10px">下发期间请勿拔线或操作键盘。</p>';
   const title = appliedUnknown ? i18n.t('applyTitleUnknown') : i18n.t('applyTitleDiff', { n: diff.length, mac: libDirty() ? (i18n.getLang() === 'en' ? ' + Macros' : ' + 宏库') : '' });
   if (!await askDialog({ title, bodyHTML: body, okText: i18n.t('applyConfirmBtn'), danger: true })) return;
-  await runApply(config, {}, '正在下发…请勿触碰键盘/线缆', r => {
+  const verify = !!($('apply-verify-after') && $('apply-verify-after').checked);
+  try { localStorage.setItem('gm108-verify-after-write', verify ? '1' : '0'); } catch {}
+  if (macroEditor.isDirty()) {
+    const sr = await macroEditor.saveCurrent({ silent: true });
+    if (!sr || !sr.ok) return;
+  }
+  await runApply(config, { verify }, '正在下发…请勿触碰键盘/线缆', r => {
     applied = JSON.parse(JSON.stringify(config));
     appliedMacros = JSON.parse(JSON.stringify(macroEditor.getLib()));
-    setStatus(`下发成功: ${r.full ? '全量写入 ' : ''}${r.changed} 个键已更新${r.macros ? ' · 宏库已同步' : ''}${r.warn ? ' (警告: ' + r.warn + ')' : ''}`, r.warn ? 'err' : 'ok');
+    if (currentProfile === null) savedSnapshot = JSON.stringify(config.overrides || []);
+    setStatus(`下发成功: ${r.full ? '全量写入 ' : ''}${r.changed} 个键已更新${r.macros ? ' · 宏库已同步' : ''}${r.verified ? i18n.t('applyVerifiedTag') : ''}${r.warn ? ' (警告: ' + r.warn + ')' : ''}`, r.warn ? 'err' : 'ok');
   });
 });
 
@@ -624,13 +667,43 @@ $('btn-factory').addEventListener('click', async () => {
   });
 });
 
-// ---- 标记键盘状态未知 ----
+// ---- 标记键盘状态未知 & 只读设备体检 ----
 document.querySelectorAll('.btn-mark-unknown').forEach(btn => btn.addEventListener('click', async () => {
   if (!await askDialog({ title: '标记键盘状态未知?', bodyHTML: '适用于: 用老软件改过键盘、换了电脑、或怀疑本工具记录的"键盘当前状态"不准。<br>标记后, 下次"写入到键盘"会把当前配置的全部按键和宏库<b>全量</b>写入, 不再只写差异。', okText: i18n.t('modalOk') })) return;
   await window.api.markUnknown();
   await loadAppliedDoc();
   markDirty();
   setStatus('已标记键盘状态未知: 下次写入将全量下发', 'ok');
+}));
+
+const hex32 = v => '0x' + ((v >>> 0).toString(16).padStart(8, '0'));
+document.querySelectorAll('.btn-diag').forEach(btn => btn.addEventListener('click', async () => {
+  if (busy || !window.api.runDiagnostics) return;
+  const boxes = [...document.querySelectorAll('.diag-result')];
+  busy = true; markDirty();
+  boxes.forEach(b => { b.hidden = false; b.className = 'diag-result'; b.textContent = i18n.t('diagRunning'); });
+  let r;
+  try { r = await window.api.runDiagnostics(); }
+  catch (e) { r = { ok: false, error: e.message }; }
+  busy = false;
+  if (!r || !r.ok) {
+    if (r && r.stuck) device = { ...device, suspectBusy: true };
+    const msg = i18n.t('diagFail', { err: (r && r.error) || '未知错误' });
+    boxes.forEach(b => { b.hidden = false; b.className = 'diag-result err'; b.textContent = msg; });
+    markDirty();
+    return;
+  }
+  const info = r.info || {}, param = r.param || {}, km = r.keymap || {}, mac = r.macros || {};
+  const html = [
+    `<div class="diag-ok">✓ 只读体检通过 · 心跳 ${r.hbMs == null ? '—' : r.hbMs + ' ms'}</div>`,
+    `<div>04 05 设备信息: VID=${esc(info.vidHex)} PID=${esc(info.pidHex)} · 疑似版本=${esc(info.versionGuess || '未知')} (bytes ${esc(info.versionBytesHex)}) · csum ${hex32(info.checksum)}</div>`,
+    `<div>04 16 参数段: byte0=${esc(param.byte0Hex)} · trailer=${param.hasTrailer ? 'AA55' : '无'} · csum ${hex32(param.checksum)}</div>`,
+    `<div>04 10 键位段: 改键 ${km.overrideCount} 项 · 未识别 ${km.unknownCellsCount} · trailer=${km.hasTrailer ? 'AA55' : '无'} · csum ${hex32(km.checksum)}</div>`,
+    `<div>04 14 宏库段: ${mac.macroCount} 个宏 (${mac.usedBytes}/${mac.maxBytes} B) · 警告 ${mac.warningsCount} · csum ${hex32(mac.checksum)}</div>`
+  ].join('');
+  boxes.forEach(b => { b.hidden = false; b.className = 'diag-result'; b.innerHTML = html; });
+  if (info.versionGuess) $('fw-ver').textContent = i18n.t('fwPrefix') + info.versionGuess;
+  markDirty();
 }));
 
 // ---- 场景模板 & 已改键清单/Diff ----
@@ -839,27 +912,65 @@ $('btn-del').addEventListener('click', async () => {
 });
 
 $('btn-export').addEventListener('click', async () => {
-  const r = await window.api.exportProfile(config);
-  if (r && r.ok) setStatus('已导出配置档: ' + r.filePath, 'ok');
-  else if (r && !r.canceled && r.error) setStatus('导出配置档失败: ' + r.error, 'err');
+  const usedSlots = new Set(((config && config.overrides) || []).filter(o => o.action === 'macro').map(o => o.slot | 0));
+  const usedMacros = macroEditor.getLib().filter(m => usedSlots.has(m.slot | 0));
+  let asBundle = false;
+  if (usedMacros.length > 0) {
+    const bodyHTML = `<label class="modal-check"><input type="checkbox" id="exp-inc-macros" checked /> ${esc(i18n.t('exportIncludeMacros', { m: usedMacros.length }))}</label>`;
+    const ok = await askDialog({ title: i18n.t('exportTitle'), bodyHTML, okText: i18n.t('exportConfirmBtn') });
+    if (!ok) return;
+    asBundle = !!($('exp-inc-macros') && $('exp-inc-macros').checked);
+  }
+  if (asBundle) {
+    const r = await window.api.exportBundle(config, { allMacros: false });
+    if (r && r.ok) setStatus('已导出配置包 (配置档 + 关联宏): ' + r.filePath, 'ok');
+    else if (r && !r.canceled && r.error) setStatus('导出配置包失败: ' + r.error, 'err');
+  } else {
+    const r = await window.api.exportProfile(config);
+    if (r && r.ok) setStatus('已导出配置档: ' + r.filePath, 'ok');
+    else if (r && !r.canceled && r.error) setStatus('导出配置档失败: ' + r.error, 'err');
+  }
 });
 
 $('btn-import').addEventListener('click', async () => {
-  if (!await confirmDiscard('导入配置档')) return;
+  if (!await confirmDiscard('导入配置')) return;
   const r = await window.api.importProfile();
   if (!r) return;
-  if (!r.config) return setStatus('导入失败: ' + r.error, 'err');
-  loadConfig(r.config, null);
+  const prof = r.profile || r.config;
+  if (r.error && !prof) return setStatus('导入失败: ' + r.error, 'err');
+  const macros = r.macros || [];
+  if (macros.length) {
+    let mode = 'merge';
+    if (macroEditor.getLib().length) {
+      const bodyHTML = `<p>配置包内含 <b>${macros.length}</b> 个宏，本地已有 <b>${macroEditor.getLib().length}</b> 个宏，请选择导入方式：</p>`
+        + `<label class="modal-check"><input type="radio" name="bnd-imp-mode" value="merge" checked /> ${esc(i18n.t('macroImpModeMerge'))}</label>`
+        + `<label class="modal-check"><input type="radio" name="bnd-imp-mode" value="replace" /> ${esc(i18n.t('macroImpModeReplace'))}</label>`;
+      const ok = await askDialog({
+        title: `配置包内含 ${macros.length} 个宏`,
+        bodyHTML,
+        okText: i18n.t('macroImpBtn')
+      });
+      if (!ok) return;
+      const pickedMode = document.querySelector('input[name="bnd-imp-mode"]:checked');
+      if (pickedMode && pickedMode.value === 'replace') mode = 'replace';
+    }
+    try {
+      const { remapped, profiles } = await applyImportedMacrosAndRemap(macros, [prof], mode);
+      loadConfig(profiles[0], null);
+      savedSnapshot = '__imported__';
+      populateMacroPick();
+      markDirty();
+      const extra = remapped ? ` (${remapped} 个宏槽冲突已自动重映射)` : '';
+      setStatus(r.badName ? `配置包已载入${extra}, 但${r.error} — 保存时请重命名` : `配置包导入成功${extra} (未保存, 可另存为)`, r.badName ? 'err' : 'ok');
+    } catch (e) {
+      setStatus('导入配置包失败: ' + e.message, 'err');
+    }
+    return;
+  }
+  loadConfig(prof, null);
   savedSnapshot = '__imported__';
   markDirty();
   setStatus(r.badName ? `导入成功, 但${r.error} — 保存时请重新命名` : '导入成功 (未保存, 可另存为)', r.badName ? 'err' : 'ok');
-});
-
-// ---- 配置包导出 / 导入 & 老软件 .gkdb 导入 ----
-$('btn-bundle-export').addEventListener('click', async () => {
-  const r = await window.api.exportBundle(config, { allMacros: false });
-  if (r && r.ok) setStatus('已导出配置包 (配置档 + 关联宏): ' + r.filePath, 'ok');
-  else if (r && !r.canceled && r.error) setStatus('导出配置包失败: ' + r.error, 'err');
 });
 
 async function applyImportedMacrosAndRemap(incomingMacros, targetProfiles, mode) {
@@ -879,39 +990,6 @@ async function applyImportedMacrosAndRemap(incomingMacros, targetProfiles, mode)
   });
   return { remapped: res.remapped, profiles: remappedProfiles };
 }
-
-$('btn-bundle-import').addEventListener('click', async () => {
-  if (!await confirmDiscard('导入配置包')) return;
-  const r = await window.api.importBundle();
-  if (!r) return;
-  if (r.error && !r.profile) return setStatus('导入配置包失败: ' + r.error, 'err');
-  const macros = r.macros || [];
-  let mode = 'merge';
-  if (macros.length && macroEditor.getLib().length) {
-    const bodyHTML = `<p>本地已有 <b>${macroEditor.getLib().length}</b> 个宏，请选择配置包内宏的导入方式：</p>`
-      + `<label class="modal-check"><input type="radio" name="bnd-imp-mode" value="merge" checked /> ${esc(i18n.t('macroImpModeMerge'))}</label>`
-      + `<label class="modal-check"><input type="radio" name="bnd-imp-mode" value="replace" /> ${esc(i18n.t('macroImpModeReplace'))}</label>`;
-    const ok = await askDialog({
-      title: `配置包内含 ${macros.length} 个宏`,
-      bodyHTML,
-      okText: i18n.t('macroImpBtn')
-    });
-    if (!ok) return;
-    const pickedMode = document.querySelector('input[name="bnd-imp-mode"]:checked');
-    if (pickedMode && pickedMode.value === 'replace') mode = 'replace';
-  }
-  try {
-    const { remapped, profiles } = await applyImportedMacrosAndRemap(macros, [r.profile], mode);
-    loadConfig(profiles[0], null);
-    savedSnapshot = '__imported__';
-    populateMacroPick();
-    markDirty();
-    const extra = remapped ? ` (${remapped} 个宏槽冲突已自动重映射)` : '';
-    setStatus(r.badName ? `配置包已载入${extra}, 但${r.error} — 保存时请重命名` : `配置包导入成功${extra} (未保存, 可另存为)`, r.badName ? 'err' : 'ok');
-  } catch (e) {
-    setStatus('导入配置包失败: ' + e.message, 'err');
-  }
-});
 
 $('btn-gkdb-import').addEventListener('click', async () => {
   if (!await confirmDiscard('导入 .gkdb')) return;
@@ -1077,7 +1155,6 @@ function renderDevice(s) {
   } else {
     badge.classList.add('on');
     badge.querySelector('.txt').textContent = (s.product || 'GANSS GM108') + i18n.t('connectedSuffix');
-    if (!busy) window.api.getFirmwareVersion().then(v => { $('fw-ver').textContent = v ? i18n.t('fwPrefix') + v : ''; });
   }
   markDirty();
 }
@@ -1092,7 +1169,7 @@ window.api.onApplyPending(() => {
 window.addEventListener('error', e => setStatus('界面脚本错误: ' + e.message + ' @' + (e.lineno || '?'), 'err'));
 (async () => {
   i18n.applyI18n();
-  const consts = window.api.getConstants ? await window.api.getConstants() : { platform: 'win32', macroPoolBytes: 624 };
+  const consts = window.api.getConstants ? await window.api.getConstants() : { platform: 'win32', macroPoolBytes: 2544 };
   macroEditor.setPoolBytes(consts.macroPoolBytes);
   let savedMacLbl = null;
   try { savedMacLbl = localStorage.getItem('gm108-mac-labels'); } catch {}

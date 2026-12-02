@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const P = require('../main/protocol');
@@ -106,6 +107,32 @@ test('配置包导出导入: 仅打包引用到的宏并支持 BAD_NAME 容错',
   const badNameBundle = JSON.stringify({ schema: 1, kind: 'gm108-bundle', profile: { schema: 1, name: '../bad', overrides: [] }, macros: [] });
   const badRes = CS.importBundleText(badNameBundle);
   assert.strictEqual(badRes.badName, true);
+});
+
+test('importProfileOrBundleText: 自动识别单配置档与配置包并处理 BAD_NAME / 非法 JSON', () => {
+  const store = new CS.ConfigStore(os.tmpdir());
+  const singleTxt = store.exportText({ schema: 1, name: '单配置', overrides: [{ cell: 1, action: 'disable' }] });
+  const singleRes = CS.importProfileOrBundleText(singleTxt);
+  assert.strictEqual(singleRes.kind, 'profile');
+  assert.strictEqual(singleRes.badName, false);
+  assert.strictEqual(singleRes.profile.name, '单配置');
+  assert.deepStrictEqual(singleRes.macros, []);
+
+  const badSingleTxt = JSON.stringify({ schema: 1, name: '../bad', overrides: [] });
+  const badSingleRes = CS.importProfileOrBundleText(badSingleTxt);
+  assert.strictEqual(badSingleRes.kind, 'profile');
+  assert.strictEqual(badSingleRes.badName, true);
+
+  const cfg = { schema: 1, name: '包配置', overrides: [{ cell: 20, action: 'macro', slot: 1, mode: 0, target: 'A1' }] };
+  const lib = [{ slot: 1, name: 'A1', steps: [{ hid: 5, down: 1, delay: 0 }] }];
+  const bundleTxt = CS.exportBundleText(cfg, lib);
+  const bundleRes = CS.importProfileOrBundleText(bundleTxt);
+  assert.strictEqual(bundleRes.kind, 'bundle');
+  assert.strictEqual(bundleRes.badName, false);
+  assert.strictEqual(bundleRes.profile.name, '包配置');
+  assert.strictEqual(bundleRes.macros.length, 1);
+
+  assert.throws(() => CS.importProfileOrBundleText('{not-json'), /合法 JSON/);
 });
 
 test('sanitizeProfileName & 应用图标魔数校验', () => {

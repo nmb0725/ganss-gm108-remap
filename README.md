@@ -14,7 +14,7 @@ GANSS GM108 机械键盘的开源改键 / 键位配置工具。基于 Electron +
 
 ### 功能
 
-- **按键映射**: 按真实布局点键, 可设为默认 / 键盘功能 (改键或带 Ctrl、Alt、Shift、Win 的组合键) / 鼠标 / 宏 / 连击 / 多媒体 / 系统快捷键 (Windows、macOS) / 禁用。改过的键按功能着色。
+- **按键映射**: 按真实布局点键, 可设为默认 / 键盘功能 (改键或带 Ctrl、Alt、Shift、Win 的组合键) / 鼠标 / 宏 / 连击 / 多媒体 / 系统快捷键与硬件电源键 (Windows、macOS 快捷键及休眠/关机/唤醒) / 禁用。改过的键按功能着色。
 - **直接映射组合键**: 可以把一个键直接设成 Ctrl+A、Win+Shift+S 等组合键。官方老软件的单键映射不支持组合键, 只能录宏代替。(已实机确认可用。)
 - **macOS 功能键与键帽标识**: 预设屏幕亮度、推出、调度中心、启动台、地球键, 以及 Spotlight、截图、锁屏等常用 Mac 快捷键 (老软件没有), 并支持顶栏切换 `Win/Alt` 与 `⌘/⌥` 标识。已在 Mac 上实机确认可用。
 - **场景模板 / 两键互换 / 已改键清单**: 内置 macOS 适配、开发者 (Caps→Esc / HHKB)、游戏防误触模板; 支持一键互换两键、查看全部改动并跳转定位、以及配置档之间差异对比。
@@ -22,9 +22,9 @@ GANSS GM108 机械键盘的开源改键 / 键位配置工具。基于 Electron +
 - **宏库**: 录制按键及鼠标点击/滚轮, 支持选中行后插入、拖拽排序、`+ 组合键` 自动展开、克隆宏, 以及批量统一延时 / `0.5×` / `2×` / 清尾延时; 支持独立导出/导入宏库 (合并自动重映射冲突槽位, 或替换)。宏存放在键盘里, 所有配置档共用; 容量上限 47 块（约 2544 B 数据池, 实测可写可读）。
 - **配置档、配置包与老软件迁移**: 新建 / 复制 / 保存 / 另存为 / 删除 / 导入 / 导出 (JSON), 支持打包导出/导入含关联宏的**配置包**, 并支持直接从官方老软件 `GamingKeyboard.gkdb` 导入配置档 (含批量另存) 与宏库。
 - **内置按键测试器**: 无需切出应用即可实时验证改键、组合键、F13–F19 等实际触发的键码与间隔。
-- **草稿 → 写入**: 界面上的修改只是草稿, 点"写入到键盘"才真正写入; 写入前列出所有变更, 写入期间拦截关闭窗口。
+- **草稿 → 写入**: 界面上的修改只是草稿, 点"写入到键盘"才真正写入; 写入前列出所有变更, 默认支持写入后只读回读校验, 写入期间拦截关闭窗口。
 - **一键还原**: 强制清除键盘上所有改键与禁用, 写回出厂默认 (可选是否同时清空宏库)。
-- **安全熔断**: 写入前探测心跳; 会话中任何一步应答异常立即中止, 不再发送后续报文。写入中途失败时把"键盘当前状态"标记为未知, 下次自动全量写入。
+- **安全熔断 & 只读体检**: 写入前探测心跳; 会话中任何一步应答异常立即中止, 不再发送后续报文。写入中途失败时把"键盘当前状态"标记为未知, 下次自动全量写入。帮助页内置"只读设备体检"与 V1.16 出厂 Fn 快捷键速查表。
 - **双语 & 主题**: 支持中 / 英文界面切换、浅色 / 深色主题。
 
 ### 运行
@@ -89,7 +89,7 @@ tag 与 `app/package.json` 里的版本号不一致时构建会直接失败 (防
 
 - 命令通道: `VID_0C45&PID_8006` 的 mi_00 键盘接口 (macOS 上即 `IOUSBHostInterface@0`, `usagePage 1 / usage 6`, 带 64 字节 Feature 报告 0x00)。
 - 写会话: `04 ab` 握手 → 随机挑战块 → `04 02` 状态 → 段头 `04 <段号>` (含块数) → N×64B 数据块 → `04 02` 收尾, 前后各一次 `04 18` 心跳。每一步都校验应答。
-- 键位段 (`04 11`): 640 字节, 每格 4 字节, 位于 `格号 × 4`。改键 = `02 <修饰位> <HID usage> 00`, 禁用 = `05 03 00 00`, 宏绑定 = `06 <槽> <模式> <次数>`。
+- 键位段 (`04 11`): 640 字节, 每格 4 字节, 位于 `格号 × 4`。改键 = `02 <修饰位> <HID usage> 00`, 禁用 = `05 03 00 00`, 宏绑定 = `06 <槽> <模式> <次数>`, 系统电源 = `04 <01关机/02休眠/04唤醒> 00 00`。
 - 宏库段 (`04 15`): 100 个槽的指针表 + 宏数据, 每步 4 字节 (按键 / 鼠标 / 延时), 段长随宏的多少变化。
 - 协议由对官方老软件抓包逆向得到, 各种编码均与抓包逐字节比对过。
 
@@ -120,7 +120,7 @@ An open-source key remapping tool for the **GANSS GM108** mechanical keyboard, b
 
 ### Features
 
-- **Key mapping**: click keys on a true-to-life layout and set them to default, a key or combo (with Ctrl/Alt/Shift/Win), mouse, macro, multi-key sequence, media key, a Windows/macOS system shortcut, or disabled. Modified keys are colour-coded by function.
+- **Key mapping**: click keys on a true-to-life layout and set them to default, a key or combo (with Ctrl/Alt/Shift/Win), mouse, macro, multi-key sequence, media key, a Windows/macOS system shortcut or hardware power key (Sleep/Power/Wake), or disabled. Modified keys are colour-coded by function.
 - **Direct combo mapping**: map a single key straight to a combo such as Ctrl+A or Win+Shift+S. The official legacy software cannot do this in its key mapping and only offers recording a macro instead. (Confirmed working on the device.)
 - **macOS function keys & labels**: presets for display brightness, Eject, Mission Control, Launchpad and the Globe key, plus common Mac shortcuts such as Spotlight, screenshots and lock screen (not in the legacy software), with a toggleable `Win/Alt` ↔ `⌘/⌥` keycap display. Confirmed working on a Mac.
 - **Presets / Key Swap / Changes & Diff**: built-in templates (macOS, Developer, Gaming), one-click swap between any two keys, full changes overview with jump-to-key, and diff view against saved profiles or keyboard state.
@@ -128,9 +128,9 @@ An open-source key remapping tool for the **GANSS GM108** mechanical keyboard, b
 - **Macro library**: record key sequences and optional mouse clicks/wheel, drag-and-drop reorder, insert after selected step, auto-expand `+ Combo`, clone macros, batch delay tools (`Set All` / `0.5×` / `2×` / `Trim Tail`), and export/import macro libraries (merge with automatic conflict remapping, or replace). Macros are stored in the keyboard and shared by all profiles; capacity is 47 blocks (~2544 B data pool, write+read verified).
 - **Profiles, Bundles & Legacy `.gkdb` Import**: new / clone / save / save-as / delete / import / export (JSON), export/import **Bundles** (profile + used macros), and direct import of profiles (including batch save) and macros from legacy `GamingKeyboard.gkdb` databases.
 - **Built-in Key Tester**: verify remaps, combos, and F13–F19 live inside the app without switching windows.
-- **Draft → write**: edits are drafts until you click **Write to keyboard**; all changes are listed for confirmation first, and window close is blocked while writing.
+- **Draft → write**: edits are drafts until you click **Write to keyboard**; all changes are listed for confirmation first (with optional readback verification after write), and window close is blocked while writing.
 - **One-click restore**: force-clears all remaps and disables and writes factory defaults (optionally clearing macros too).
-- **Circuit-breaker safety**: probes the heartbeat before writing and aborts immediately on any abnormal response. If a write fails midway, the keyboard state is marked unknown and the next write is a full write.
+- **Circuit-breaker safety & diagnostics**: probes the heartbeat before writing and aborts immediately on any abnormal response. If a write fails midway, the keyboard state is marked unknown and the next write is a full write. Help includes **Read-Only Diagnostics** and a factory Fn shortcut reference table (V1.16).
 - **Bilingual & Themes**: Chinese / English UI switch and light / dark themes.
 
 ### Run
@@ -177,7 +177,7 @@ The keyboard uses a SONiX SN32F240B (ARM Cortex-M0). Configuration is written vi
 
 - Command channel: the mi_00 keyboard interface of `VID_0C45&PID_8006`.
 - Write session: `04 ab` handshake → random challenge block → `04 02` status → section header `04 <section>` (with block count) → N×64B data blocks → `04 02`, with a `04 18` heartbeat before and after. Every step's reply is verified.
-- Keymap section (`04 11`): 640 bytes, 4 bytes per key at `index × 4`. Remap = `02 <modifiers> <HID usage> 00`, disable = `05 03 00 00`, macro binding = `06 <slot> <mode> <count>`.
+- Keymap section (`04 11`): 640 bytes, 4 bytes per key at `index × 4`. Remap = `02 <modifiers> <HID usage> 00`, disable = `05 03 00 00`, macro binding = `06 <slot> <mode> <count>`, system power = `04 <01 power/02 sleep/04 wake> 00 00`.
 - Macro section (`04 15`): a 100-slot pointer table plus macro data, 4 bytes per step (key / mouse / delay); its length depends on how many macros there are.
 - The protocol was reverse-engineered from captures of the official software, and every encoding has been compared byte-for-byte with captures.
 

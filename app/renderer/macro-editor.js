@@ -186,6 +186,18 @@
         const inp = document.createElement('input');
         inp.className = 'dl'; inp.type = 'number'; inp.min = '0'; inp.max = String(ML.MAX_DELAY); inp.step = '10';
         inp.value = isDelay ? st.ms : st.delay; inp.disabled = rec;
+        inp.addEventListener('input', e => {
+          const v = Math.max(0, Math.min(ML.MAX_DELAY, Math.round(Number(e.target.value) || 0)));
+          if (isDelay) st.ms = v || 1; else st.delay = v;
+          const dirtyHint = $('mac-dirty-hint');
+          if (dirtyHint) {
+            const d = isDirty();
+            dirtyHint.textContent = d ? trFn('macDirtyHint') : '';
+            dirtyHint.className = 'dirty-hint' + (d ? ' warn' : '');
+          }
+          mmUpdateMeter();
+          notifyDirty();
+        });
         inp.addEventListener('change', e => {
           const v = Math.max(0, Math.min(ML.MAX_DELAY, Math.round(Number(e.target.value) || 0)));
           if (isDelay) st.ms = v || 1; else st.delay = v;
@@ -337,7 +349,7 @@
       const dirtyHint = $('mac-dirty-hint');
       if (dirtyHint) {
         const d = isDirty();
-        dirtyHint.textContent = d ? '● 未保存' : '';
+        dirtyHint.textContent = d ? (root.i18n ? root.i18n.t('macDirtyHint') : '● 未保存') : '';
         dirtyHint.className = 'dirty-hint' + (d ? ' warn' : '');
       }
       notifyDirty();
@@ -463,27 +475,52 @@
       setStatus('已清除首尾多余延时', 'ok');
     });
 
-    $('mac-save').addEventListener('click', async () => {
-      if (mmSel == null) return setStatus('请先"新建宏"或选择一个槽', 'err');
-      mmStopRec();
-      if (!mmDraft.length) return setStatus('宏还没有步骤, 请先录制', 'err');
-      const name = $('mac-name').value.trim() || `宏${mmSel}`;
+    function previewEffectiveLib() {
+      if (!isDirty() || mmSel == null) return { ok: true, dirty: false, lib: macroLib };
+      if (!mmDraft.length) return { ok: false, dirty: true, error: '宏还没有步骤, 请先录制', lib: macroLib };
       const steps = ML.draftToSteps(mmDraft);
-      if (!steps) return setStatus('第一行不能是延时 — 等待必须跟在某个按键/鼠标事件之后', 'err');
+      if (!steps) return { ok: false, dirty: true, error: '第一行不能是延时 — 等待必须跟在某个按键/鼠标事件之后', lib: macroLib };
+      const name = $('mac-name').value.trim() || `宏${mmSel}`;
       const nextLib = [...macroLib.filter(x => x.slot !== mmSel), { slot: mmSel, name, steps }].sort((a, b) => a.slot - b.slot);
+      return { ok: true, dirty: true, lib: nextLib, slot: mmSel, name, steps };
+    }
+
+    async function saveCurrent({ silent = false } = {}) {
+      if (mmSel == null) {
+        const msg = '请先"新建宏"或选择一个槽';
+        setStatus(msg, 'err');
+        return { ok: false, error: msg };
+      }
+      mmStopRec();
+      const prev = previewEffectiveLib();
+      if (!prev.dirty) return { ok: true, lib: macroLib };
+      if (!prev.ok) {
+        setStatus(prev.error, 'err');
+        return { ok: false, error: prev.error };
+      }
+      const { lib: nextLib, name, steps } = prev;
       const chk = await window.api.checkMacros(nextLib);
-      if (!chk.ok) return setStatus('宏未保存: ' + chk.error + ' — 请删减步骤或删除不用的宏', 'err');
+      if (!chk.ok) {
+        setStatus('宏未保存: ' + chk.error + ' — 请删减步骤或删除不用的宏', 'err');
+        return { ok: false, error: chk.error };
+      }
       try {
         await window.api.saveMacros(nextLib);
-      } catch (e) { return setStatus('保存宏库失败: ' + e.message, 'err'); }
+      } catch (e) {
+        setStatus('保存宏库失败: ' + e.message, 'err');
+        return { ok: false, error: e.message };
+      }
       macroLib = nextLib;
       mmDraft = steps.map(toRow);
       $('mac-name').value = name;
       mmSavedSig = draftSig();
       mmRenderList(); mmRenderSteps();
       if (onLibChanged) onLibChanged(macroLib);
-      setStatus(`宏「${name}」已保存到槽 ${mmSel} — 点底部"写入到键盘"才会生效`, 'ok');
-    });
+      if (!silent) setStatus(`宏「${name}」已保存到槽 ${mmSel} — 点底部"写入到键盘"才会生效`, 'ok');
+      return { ok: true, lib: macroLib };
+    }
+
+    $('mac-save').addEventListener('click', () => saveCurrent());
 
     $('mac-del').addEventListener('click', async () => {
       if (mmSel == null) return;
@@ -631,6 +668,8 @@
       setLib,
       getLib,
       isDirty,
+      previewEffectiveLib,
+      saveCurrent,
       isRecording: () => !!mmRec,
       getSelectedSlot: () => mmSel,
       mmEdit,

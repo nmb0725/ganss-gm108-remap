@@ -23,6 +23,7 @@
   --c-macro: #fbbf24;
   --c-combo: #f472b6;
   --c-media: #34d399;
+  --c-system: #fb923c;
   --c-disable: #f87171;
   --radius: 10px;
   --shadow: 0 8px 28px rgba(0,0,0,.35);
@@ -67,6 +68,7 @@
   --c-macro: #b45309;
   --c-combo: #db2777;
   --c-media: #059669;
+  --c-system: #ea580c;
   --c-disable: #dc2626;
   --shadow: 0 8px 28px rgba(20,30,50,.14);
   --strong: #0f1420;
@@ -249,18 +251,21 @@ option { background: var(--surface); color: var(--text); }
 .key[data-act=macro] .kicon path { stroke: var(--c-macro); }
 .key[data-act=combo] .kicon path { stroke: var(--c-combo); }
 .key[data-act=media] .kicon path { stroke: var(--c-media); }
+.key[data-act=system] .kicon path { stroke: var(--c-system); }
 /* 按功能着色 (refreshKeyFace 写 data-act) */
 .key[data-act=remap] rect   { fill: rgba(167,139,250,.16); stroke: var(--c-remap); }
 .key[data-act=mouse] rect   { fill: rgba(34,211,238,.13);  stroke: var(--c-mouse); }
 .key[data-act=macro] rect   { fill: rgba(251,191,36,.13);  stroke: var(--c-macro); }
 .key[data-act=combo] rect   { fill: rgba(244,114,182,.13); stroke: var(--c-combo); }
 .key[data-act=media] rect   { fill: rgba(52,211,153,.13);  stroke: var(--c-media); }
+.key[data-act=system] rect  { fill: rgba(251,146,60,.15);  stroke: var(--c-system); }
 .key[data-act=disable] rect { fill: rgba(248,113,113,.14); stroke: var(--c-disable); }
 .key[data-act=remap] .sub  { fill: var(--c-remap); }
 .key[data-act=mouse] .sub  { fill: var(--c-mouse); }
 .key[data-act=macro] .sub  { fill: var(--c-macro); }
 .key[data-act=combo] .sub  { fill: var(--c-combo); }
 .key[data-act=media] .sub  { fill: var(--c-media); }
+.key[data-act=system] .sub { fill: var(--c-system); }
 .key[data-act=disable] text { fill: var(--c-disable); }
 .key[data-act] .sub { paint-order: normal; }
 .key.sel rect { stroke: var(--accent); stroke-width: 2.6; filter: drop-shadow(0 0 6px rgba(79,140,255,.55)); }
@@ -554,4 +559,10 @@ tr.row-delay td { background: rgba(79,140,255,.04); }
 .modal-check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); cursor: pointer; }
 .gkdb-box { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .gkdb-warn { max-height: 110px; overflow-y: auto; font-size: 12px; color: var(--warn); background: var(--bg); padding: 8px; border-radius: 6px; }
+.diag-result { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; color: var(--text); }
+.diag-result.err { border-color: var(--err); color: var(--err); }
+.diag-result .diag-ok { color: var(--ok); font-weight: 600; }
+.fn-ref-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12.5px; }
+.fn-ref-table th, .fn-ref-table td { padding: 6px 8px; border: 1px solid var(--line); text-align: left; }
+.fn-ref-table th { background: var(--surface2); color: var(--dim); font-weight: 600; }
 

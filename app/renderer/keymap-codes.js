@@ -34,6 +34,7 @@
   const modsLabel = m => MOD_LABEL.filter(([b]) => m & b).map(([, n]) => n).join(' + ');
   const CHIP_DEFS = [['Ctrl', 0x01, 0x10], ['Alt', 0x04, 0x40], ['Shift', 0x02, 0x20], ['Win', 0x08, 0x80]];
   const MOUSE_LABEL = { left: '鼠标左键', right: '鼠标右键', middle: '鼠标中键', back: '鼠标后退', forward: '鼠标前进', 'wheel-up': '滚轮上滚', 'wheel-down': '滚轮下滚' };
+  const SYSTEM_LABEL = { power: '系统关机', sleep: '系统休眠', wake: '系统唤醒' };
 
   function hidLabel(hid) {
     if (hid == null) return '';
@@ -52,6 +53,7 @@
       '右Shift': 'R⇧', 'Shift': '⇧', '右Win': 'R⌘', 'Win': '⌘', 'Cmd': '⌘',
       '鼠标左键': '左键', '鼠标右键': '右键', '鼠标中键': '中键',
       '鼠标后退': '后退', '鼠标前进': '前进', '滚轮上滚': '滚轮↑', '滚轮下滚': '滚轮↓',
+      '系统关机': '关机', '系统休眠': '休眠', '系统唤醒': '唤醒',
       '调度中心 (Mission Control)': '调度中心', '启动台 (Launchpad)': '启动台',
       '地球键 🌐 (切换输入法)': '🌐输入法', '屏幕亮度 + (消费者码)': '亮度+', '屏幕亮度 − (消费者码)': '亮度−'
     };
@@ -79,7 +81,7 @@
     return k.l;
   }
 
-  const api = { CODE_MAP, MOD_BIT, MOD_HID, MOD_LABEL, modsLabel, CHIP_DEFS, MOUSE_LABEL, hidLabel, compactTargetLabel, displayKeyLabel };
+  const api = { CODE_MAP, MOD_BIT, MOD_HID, MOD_LABEL, modsLabel, CHIP_DEFS, MOUSE_LABEL, SYSTEM_LABEL, hidLabel, compactTargetLabel, displayKeyLabel };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.keymapCodes = api;
 })(typeof window !== 'undefined' ? window : globalThis);

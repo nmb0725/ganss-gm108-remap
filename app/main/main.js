@@ -18,9 +18,9 @@ const { createDeviceMonitor } = require('./device-watcher');
 const {
   ConfigStore, MacroStore, factoryDefault, validateConfig, sanitizeProfileName,
   exportMacroLibraryText, importMacroLibraryText,
-  exportBundleText, importBundleText, mergeMacros
+  exportBundleText, importBundleText, importProfileOrBundleText, mergeMacros
 } = require('./config-store');
-const { buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, MACRO_POOL_BYTES, MAX_DELAY_MS } = require('./protocol');
+const { buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, decodeDeviceInfo, MACRO_POOL_BYTES, MAX_DELAY_MS } = require('./protocol');
 const { parseGkdb } = require('./gkdb-importer');
 const { createWorkerRunner } = require('./worker-runner');
 const { readAppliedDoc, writeAppliedDoc, markUnknown, planApply, appliedAfter } = require('./apply-service');
@@ -182,15 +182,8 @@ ipcMain.handle('device:get-status', async () => {
   const st = cur.pending ? await watcher.refresh() : cur;
   return { ...st, suspectBusy: suspectDeviceBusy };
 });
-ipcMain.handle('device:version', async () => {
-  // 修复审查 #17: 下发中/疑似占用时绝不另开 worker 打开设备 (否则 04 02 可能插进写会话)
-  if (applying || suspectDeviceBusy) return null;
-  const s = await findGm108();
-  if (!s.present || s.mode !== 'normal') return null;
-  // 版本只是顶栏一个可选项(本通道实测恒全零), 不值得为它并发打开设备 => 忙就直接跳过
-  const r = await runHidWorker('version', s.path, {}, 5000, { skipIfBusy: true });
-  return r.ok ? r.result : null;
-});
+// 固件 0x4EB0 已证实 04 02 [5..8] 为 32-bit 校验和而非版本, 连接时不再发送无效探测。设备信息改由"只读设备体检"(04 05)读取
+ipcMain.handle('device:version', () => null);
 
 // ---- 配置档 ----
 ipcMain.handle('cfg:list', () => store.list());
@@ -245,20 +238,12 @@ ipcMain.handle('cfg:export', async (_e, cfg) => {
 ipcMain.handle('cfg:import', async () => {
   try {
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-      title: '导入配置档', filters: [{ name: 'GM108 配置', extensions: ['json'] }], properties: ['openFile']
+      title: '导入配置档 / 配置包', filters: [{ name: 'GM108 配置 / 配置包', extensions: ['json'] }], properties: ['openFile']
     });
     if (canceled || !filePaths.length) return null;
     const text = fs.readFileSync(filePaths[0], 'utf8');
-    try {
-      return { config: store.importText(text) };
-    } catch (e) {
-      // 修复审查 #8: 名称非法不静默改名, 其余内容合法则交给 UI 让用户重新命名
-      if (e.code === 'BAD_NAME') {
-        try { return { config: validateConfig(JSON.parse(text), { requireName: false }), badName: true, error: e.message }; }
-        catch (e2) { return { error: e2.message }; }
-      }
-      return { error: e.message };
-    }
+    const res = importProfileOrBundleText(text);
+    return { kind: res.kind, config: res.profile, profile: res.profile, macros: res.macros, badName: res.badName, error: res.error };
   } catch (e) {
     return { error: e.message };
   }
@@ -376,7 +361,8 @@ ipcMain.handle('keymap:apply', async (_e, cfg, opts = {}) => {
     const r = await runHidWorker('apply', s.path, {
       segHex: seg.toString('hex'),
       macro15Hex: macroSeg && macroSeg.seg15.toString('hex'),
-      macro17Hex: macroSeg && macroSeg.seg17.toString('hex')
+      macro17Hex: macroSeg && macroSeg.seg17.toString('hex'),
+      verify: !!opts.verify
     });
     if (r.stuck) { suspectDeviceBusy = true; sawUnplugSinceSuspect = false; }
     let warn = null;
@@ -389,7 +375,7 @@ ipcMain.handle('keymap:apply', async (_e, cfg, opts = {}) => {
       catch (e) { warn = (warn ? warn + '；' : '') + '本地状态文件写入失败: ' + e.message; }
     }
     if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck, unknown: !!(doc && doc.unknown), warn };
-    return { ok: true, changed: plan.changed, macros: !!macroSeg, full: plan.full, warn };
+    return { ok: true, changed: plan.changed, macros: !!macroSeg, full: plan.full, verified: !!(r.result && r.result.verified), warn };
   } finally {
     applying = false;
     watcher.resume();
@@ -443,6 +429,56 @@ ipcMain.handle('keymap:read', async () => {
       keymapChecksum: r.result.keymapChecksum,
       macroChecksum: r.result.macroChecksum,
       warn
+    };
+  } catch (e) {
+    return { ok: false, error: e.message || String(e) };
+  } finally {
+    applying = false;
+    watcher.resume();
+  }
+});
+
+// ---- 只读设备体检 (04 05 设备信息 + 04 16 参数段 + 04 10 键位 + 04 14 宏库, 不改本地文件) ----
+ipcMain.handle('device:diagnostics', async () => {
+  if (applying) return { ok: false, error: '已有下发或读取在进行' };
+  if (suspectDeviceBusy) return { ok: false, error: '上次操作超时, 键盘可能仍被占用。请拔插键盘后再试' };
+  const s = await findGm108();
+  if (s.mode === 'boot') return { ok: false, error: '键盘处于 BOOT 救援模式, 无法体检' };
+  if (!s.present) return { ok: false, error: '未检测到键盘' };
+  applying = true;
+  watcher.pause();
+  try {
+    const r = await runHidWorker('diagnostics', s.path, {}, 40000);
+    if (r.stuck) { suspectDeviceBusy = true; sawUnplugSinceSuspect = false; }
+    if (!r.ok) return { ok: false, error: r.error, stuck: !!r.stuck };
+    const infoBuf = Buffer.from(r.result.infoHex, 'hex');
+    const info = decodeDeviceInfo(infoBuf);
+    const paramBuf = Buffer.from(r.result.paramHex, 'hex');
+    const paramByte0Hex = paramBuf.length ? '0x' + paramBuf[0].toString(16).padStart(2, '0') : null;
+    const paramHasTrailer = paramBuf.length >= 64 && paramBuf[62] === 0xaa && paramBuf[63] === 0x55;
+    const km = decodeKeymap(Buffer.from(r.result.keymapHex, 'hex'));
+    const mac = decodeMacroSegment(Buffer.from(r.result.macroHex, 'hex'));
+    const usedBytes = mac.macros.reduce((sum, m) => sum + 8 + m.steps.reduce((n, st) => (
+      n + (st.wait != null ? 4 * Math.ceil((st.wait || 0) / 0x0FFFFFFF) : 4 + 4 * Math.ceil((st.delay || 0) / 0x0FFFFFFF))
+    ), 0), 0);
+    return {
+      ok: true,
+      hbMs: r.result.hbMs,
+      info: { ...info, checksum: r.result.infoChecksum },
+      param: { byte0Hex: paramByte0Hex, hasTrailer: paramHasTrailer, checksum: r.result.paramChecksum },
+      keymap: {
+        overrideCount: km.overrides.length,
+        unknownCellsCount: km.unknownCells.length,
+        hasTrailer: km.hasTrailer,
+        checksum: r.result.keymapChecksum
+      },
+      macros: {
+        macroCount: mac.macros.length,
+        usedBytes,
+        maxBytes: MACRO_POOL_BYTES,
+        warningsCount: mac.warnings.length,
+        checksum: r.result.macroChecksum
+      }
     };
   } catch (e) {
     return { ok: false, error: e.message || String(e) };

@@ -142,19 +142,22 @@ test('#4 进度消息 keymap-ok 后宏失败 => keymapMaybeApplied=true', async 
   assert.strictEqual(r.keymapMaybeApplied, true);
 });
 
-test('read 进度消息 keymap-read-ok 不得提前结束操作，等待最终结果正常返回', async () => {
+test('read/apply 进度消息 keymap-read-ok 与 verifying 不得提前结束操作，等待最终结果正常返回', async () => {
   const W = fakeWorkerCtor((w, m) => {
-    w.emit('message', { id: m.id, progress: 'keymap-read-ok' });
+    w.emit('message', { id: m.id, progress: m.op === 'read' ? 'keymap-read-ok' : 'verifying' });
     setImmediate(() => {
-      w.emit('message', { id: m.id, ok: true, result: { keymapHex: 'aa' } });
+      w.emit('message', { id: m.id, ok: true, result: { keymapHex: 'aa', verified: m.op === 'apply' } });
       setImmediate(() => w.emit('exit', 0));
     });
   });
   const run = createWorkerRunner({ WorkerCtor: W, workerFile: 'x' });
-  const r = await run('read', 'p', {});
-  assert.strictEqual(r.ok, true);
-  assert.strictEqual(r.result.keymapHex, 'aa');
-  assert.strictEqual(r.keymapMaybeApplied, undefined);
+  const rRead = await run('read', 'p', {});
+  assert.strictEqual(rRead.ok, true);
+  assert.strictEqual(rRead.result.keymapHex, 'aa');
+  assert.strictEqual(rRead.keymapMaybeApplied, undefined);
+  const rApply = await run('apply', 'p', {});
+  assert.strictEqual(rApply.ok, true);
+  assert.strictEqual(rApply.result.verified, true);
 });
 
 test('#3 正常完成后迟到的 exit 被忽略', async () => {

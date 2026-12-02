@@ -124,6 +124,8 @@ class FakeDev {
     this.badChecksumOnce = false;
     this.keymapFlash = Buffer.from(GOLDEN_DEFAULT.blocks.join(''), 'hex');
     this.macroFlash = Buffer.alloc(P.MACRO_MAX_BLOCKS * 64);
+    this.infoFlash = Buffer.alloc(128);
+    this.paramFlash = Buffer.alloc(64);
   }
   set(b) {
     const buf = Buffer.from(b);
@@ -136,9 +138,12 @@ class FakeDev {
     } else if (buf[0] === 0x04 && (buf[1] === 0x11 || buf[1] === 0x15 || buf[1] === 0x17)) {
       this.inWrite = true;
       this.pendingSum = 0;
-    } else if (buf[0] === 0x04 && (buf[1] === 0x10 || buf[1] === 0x14)) {
+    } else if (buf[0] === 0x04 && (buf[1] === 0x10 || buf[1] === 0x14 || buf[1] === 0x05 || buf[1] === 0x16)) {
       const cnt = buf[8];
-      const src = buf[1] === 0x10 ? this.keymapFlash : this.macroFlash;
+      const src = buf[1] === 0x10 ? this.keymapFlash
+        : buf[1] === 0x14 ? this.macroFlash
+        : buf[1] === 0x05 ? this.infoFlash
+        : this.paramFlash;
       this.readQueue = [];
       for (let i = 0; i < cnt; i++) this.readQueue.push(Buffer.from(src.subarray(i * 64, (i + 1) * 64)));
       this.pendingSum = P.sumBytes32(this.readQueue);
@@ -611,4 +616,83 @@ test('只读会话: runKeymapReadSession / runMacroReadSession 成功与缺块�
     P.runKeymapReadSession(shortDev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 }),
     e => e.step === 'read-blocks'
   );
+});
+
+test('decodeDeviceInfo: 解析 04 05 设备信息与疑似 BCD 版本，拒绝过短缓冲', () => {
+  const b1 = Buffer.alloc(128);
+  Buffer.from('40300000450c06801001ffff', 'hex').copy(b1);
+  const d1 = P.decodeDeviceInfo(b1);
+  assert.strictEqual(d1.vidHex, '0x0C45');
+  assert.strictEqual(d1.pidHex, '0x8006');
+  assert.strictEqual(d1.versionGuess, '1.10');
+
+  const b2 = Buffer.alloc(128);
+  Buffer.from('40300000450c06801601ffff', 'hex').copy(b2);
+  const d2 = P.decodeDeviceInfo(b2);
+  assert.strictEqual(d2.versionGuess, '1.16');
+
+  const b3 = Buffer.alloc(128);
+  Buffer.from('40300000450c0680ffffffff', 'hex').copy(b3);
+  assert.strictEqual(P.decodeDeviceInfo(b3).versionGuess, null);
+
+  assert.throws(() => P.decodeDeviceInfo(Buffer.alloc(8)), /长度不足/);
+});
+
+test('只读体检会话: runDeviceInfoReadSession / runParamReadSession 与废弃 readFirmwareVersion', async () => {
+  const dev = new FakeDev();
+  Buffer.from('40300000450c06801601ffff', 'hex').copy(dev.infoFlash);
+  dev.paramFlash[0] = 0x0a;
+  dev.paramFlash[62] = 0xaa;
+  dev.paramFlash[63] = 0x55;
+
+  const info = await P.runDeviceInfoReadSession(dev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 });
+  assert.strictEqual(info.bytes, 128);
+  assert.strictEqual(P.decodeDeviceInfo(info.segment).versionGuess, '1.16');
+
+  const param = await P.runParamReadSession(dev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 });
+  assert.strictEqual(param.bytes, 64);
+  assert.strictEqual(param.segment[0], 0x0a);
+  assert.strictEqual(param.segment[62], 0xaa);
+  assert.strictEqual(param.segment[63], 0x55);
+
+  const badDev = new FakeDev();
+  badDev.badChecksum = true;
+  await assert.rejects(
+    P.runDeviceInfoReadSession(badDev, { sleep: NO_SLEEP, rng: RNG, readDelayMs: 0, cmdDelayMs: 0 }),
+    e => e.step === 'status2'
+  );
+
+  let sentCount = 0;
+  const dummy = { set() { sentCount++; }, get() { sentCount++; return null; } };
+  assert.strictEqual(P.readFirmwareVersion(dummy), null);
+  assert.strictEqual(sentCount, 0, '已废弃的 readFirmwareVersion 不得再发 04 02 报文');
+});
+
+test('系统电源控制 (action=system): 编码 04 <bit> 00 00 与 decodeKeymap 往返校验', () => {
+  const cases = [
+    [{ cell: 25, action: 'system', code: 'power', target: '系统关机' }, '04010000'],
+    [{ cell: 26, action: 'system', code: 'sleep', target: '系统休眠' }, '04020000'],
+    [{ cell: 27, action: 'system', code: 'wake', target: '系统唤醒' }, '04040000']
+  ];
+  for (const [o, wantHex] of cases) {
+    const cfg = { schema: 1, name: 'sys', overrides: [o] };
+    assert.doesNotThrow(() => CS.validateConfig(cfg));
+    const seg = P.buildKeymap(cfg);
+    assert.strictEqual(seg.subarray(o.cell * 4, o.cell * 4 + 4).toString('hex'), wantHex);
+    const dec = P.decodeKeymap(seg);
+    assert.strictEqual(dec.unknownCells.length, 0);
+    assert.deepStrictEqual(dec.overrides, [{ cell: o.cell, action: 'system', code: o.code, target: o.target }]);
+  }
+
+  assert.throws(() => P.buildKeymap({ overrides: [{ cell: 25, action: 'system', code: 'reboot' }] }), /系统电源功能无效/);
+  assert.throws(() => P.buildKeymap({ overrides: [{ cell: 25, action: 'system' }] }), /系统电源功能无效/);
+  assert.throws(() => CS.validateConfig({ schema: 1, name: 'bad', overrides: [{ cell: 25, action: 'system', code: 'bad' }] }), /系统电源功能无效/);
+
+  const unknownSeg = Buffer.alloc(P.SEG_BYTES);
+  unknownSeg[638] = 0xaa; unknownSeg[639] = 0x55;
+  Buffer.from('04080000', 'hex').copy(unknownSeg, 30 * 4);
+  Buffer.from('04010100', 'hex').copy(unknownSeg, 31 * 4);
+  const decUnknown = P.decodeKeymap(unknownSeg);
+  assert.strictEqual(decUnknown.overrides.length, 0);
+  assert.strictEqual(decUnknown.unknownCells.length, 2);
 });

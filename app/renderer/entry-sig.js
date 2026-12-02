@@ -10,6 +10,7 @@
       case 'media': return `u:${o.usage}`;
       case 'combo': return `c:${(o.keys || []).join(',')}`;
       case 'macro': return `k:${o.slot}:${o.mode | 0}:${o.mode === 1 ? o.loop | 0 : 0}`;
+      case 'system': return `s:${o.code}`;
       default: return String(o.action);
     }
   }

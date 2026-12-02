@@ -91,7 +91,7 @@
   function formatFullOverride(ov) {
     if (!ov || ov.action === 'default') return '';
     if (ov.action === 'disable') return '禁用';
-    const prefix = ({ remap: '改键→', mouse: '鼠标→', media: '多媒体→', combo: '连击→', macro: '宏→' })[ov.action] || '';
+    const prefix = ({ remap: '改键→', mouse: '鼠标→', media: '多媒体→', combo: '连击→', macro: '宏→', system: '电源→' })[ov.action] || '';
     let extra = '';
     if (ov.action === 'macro') {
       extra = ov.mode === 1 ? ` (播放${ov.loop}次)` : ov.mode === 2 ? ' (再按键时停止)' : '';

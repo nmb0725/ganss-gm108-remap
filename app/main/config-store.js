@@ -6,7 +6,7 @@ const path = require('path');
 const SCHEMA = 1;
 const NAME_RE = /^[0-9A-Za-z_\u4e00-\u9fa5-]{1,32}$/;
 
-const ACTIONS = ['default', 'disable', 'remap', 'mouse', 'media', 'combo', 'macro'];
+const ACTIONS = ['default', 'disable', 'remap', 'mouse', 'media', 'combo', 'macro', 'system'];
 
 function factoryDefault(name = '出厂默认') {
   return { schema: SCHEMA, name, overrides: [] };
@@ -164,6 +164,23 @@ function importBundleText(text) {
   return { profile, macros, badName, error: badNameError };
 }
 
+function importProfileOrBundleText(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (e) { throw new Error('导入文件不是合法 JSON: ' + e.message); }
+  if (raw && typeof raw === 'object' && (raw.kind === 'gm108-bundle' || raw.profile != null)) {
+    const res = importBundleText(text);
+    return { kind: 'bundle', profile: res.profile, macros: res.macros, badName: res.badName, error: res.error };
+  }
+  try {
+    return { kind: 'profile', profile: validateConfig(raw), macros: [], badName: false, error: null };
+  } catch (e) {
+    if (e.code === 'BAD_NAME') {
+      return { kind: 'profile', profile: validateConfig(raw, { requireName: false }), macros: [], badName: true, error: e.message };
+    }
+    throw e;
+  }
+}
+
 // 合并宏库:
 //   mode='replace' => 完全替换 (slotMap 为原槽映射)
 //   mode='merge'   => 保留现有宏, 遇冲突槽位自动分配最低空闲槽位 (0..99), 返回 { slots, slotMap, remapped }
@@ -244,5 +261,5 @@ module.exports = {
   SCHEMA, MACRO_SCHEMA, BUNDLE_SCHEMA, NAME_RE,
   ConfigStore, MacroStore, factoryDefault, validateConfig, computeDiff, setCell, sanitizeProfileName,
   validateMacroList, exportMacroLibraryText, importMacroLibraryText,
-  exportBundleText, importBundleText, mergeMacros, remapMacroBindings
+  exportBundleText, importBundleText, importProfileOrBundleText, mergeMacros, remapMacroBindings
 };

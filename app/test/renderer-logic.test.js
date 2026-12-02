@@ -1,4 +1,7 @@
 'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { test } = require('node:test');
 const assert = require('node:assert');
 
@@ -17,15 +20,33 @@ test('macroLibSig: 仅改宏名签名不变, 改步骤/槽号签名变化', () =
   assert.strictEqual(macroLibSig(a), macroLibSig(b));
   assert.notStrictEqual(macroLibSig(a), macroLibSig(c));
   assert.strictEqual(typeof entrySig({ action: 'disable' }), 'string');
+  assert.strictEqual(entrySig({ action: 'system', code: 'sleep' }), 's:sleep');
 });
 
 test('keymap-codes: 包含 ContextMenu 与 F13-F24, 紧凑标签正确缩写', () => {
   assert.strictEqual(KC.CODE_MAP.ContextMenu.hid, 101);
   assert.strictEqual(KC.CODE_MAP.F13.hid, 104);
   assert.strictEqual(KC.CODE_MAP.F24.hid, 115);
+  assert.strictEqual(KC.SYSTEM_LABEL.sleep, '系统休眠');
+  assert.strictEqual(KC.compactTargetLabel('系统休眠', 1), '休眠');
   assert.strictEqual(KC.compactTargetLabel('Ctrl + Shift + Esc', 1), '^⇧Esc');
   assert.strictEqual(KC.compactTargetLabel('鼠标左键', 1), '左键');
   assert.ok(KC.compactTargetLabel('VeryLongCustomMacroName', 1).length <= 7);
+});
+
+test('keyboard-layout: 108 键唯一格号与 V1.16 固件格号校准 (\\=67, 左Shift=73)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '../renderer/keyboard-layout.js'), 'utf8');
+  const ctx = { window: {} };
+  vm.runInNewContext(src, ctx);
+  const kb = ctx.window.KEYBOARD;
+  assert.strictEqual(kb.length, 108);
+  const cells = kb.map(k => k.cell);
+  assert.ok(cells.every(c => Number.isInteger(c) && c >= 1 && c <= 143));
+  assert.strictEqual(new Set(cells).size, 108);
+  assert.strictEqual(kb.find(k => k.hid === 49).cell, 67, '反斜杠格号应为 67');
+  assert.strictEqual(kb.find(k => k.hid === 225).cell, 73, '左 Shift 格号应为 73');
+  assert.strictEqual(kb.find(k => k.hid === 229).cell, 84, '右 Shift 格号应为 84');
+  assert.strictEqual(kb.find(k => k.l === 'Fn').cell, 96, 'Fn 格号应为 96');
 });
 
 test('presets: 所有内置场景预设均通过配置校验与协议编码', () => {

@@ -42,7 +42,7 @@ window.KEYBOARD = [
   // 第2行
   { l: 'Tab', cell: 37, conf: 'v', hid: 43, x: 0, y: 2, w: 1.5, tip: 'Tab' },
   ...[38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49].map((c, i) => ({ l: 'QWERTYUIOP[]'[i], cell: c, conf: 'v', hid: HK('QWERTYUIOP[]'[i]), x: 1.5 + i, y: 2 })),
-  { l: '\\', cell: 73, conf: 'v', hid: HK('\\'), x: 13.5, y: 2, w: 1.5, tip: '反斜杠 (校准一轮实测证实)' },
+  { l: '\\', cell: 67, conf: 'v', hid: HK('\\'), x: 13.5, y: 2, w: 1.5, tip: '反斜杠 (格号67, GM108 V1.16 固件 0x857C 核对修正)' },
   { l: 'Del', cell: 119, conf: 'v', hid: 76, x: 16, y: 2 },
   { l: 'End', cell: 120, conf: 'v', hid: 77, x: 17, y: 2 },
   { l: 'PgDn', cell: 121, conf: 'v', hid: 78, x: 18, y: 2 },
@@ -58,7 +58,7 @@ window.KEYBOARD = [
   { l: '5', cell: 69, conf: 'v', hid: 93, x: 21, y: 3, tip: 'Num 5 (2026-11-24 实机确认)' },
   { l: '6', cell: 70, conf: 'v', hid: 94, x: 22, y: 3, tip: 'Num 6 (2026-11-24 实机确认)' },
   // 第4行
-  { l: 'Shift', cell: 72, conf: 'v', hid: 225, x: 0, y: 4, w: 2.25, tip: '左 Shift (校准一轮实测证实)' },
+  { l: 'Shift', cell: 73, conf: 'v', hid: 225, x: 0, y: 4, w: 2.25, tip: '左 Shift (格号73, GM108 V1.16 固件 0x857C 核对修正)' },
   ...[74, 75, 76, 77, 78, 79, 80, 81, 82, 83].map((c, i) => ({ l: 'ZXCVBNM,./'[i], cell: c, conf: 'v', hid: HK('ZXCVBNM,./'[i]), x: 2.25 + i, y: 4 })),
   { l: 'Shift', cell: 84, conf: 'v', hid: 229, x: 12.25, y: 4, w: 2.75, tip: '右 Shift (校准一轮实测证实)' },
   { l: '↑', cell: 101, conf: 'v', hid: 82, x: 17, y: 4, tip: '上箭头 (老软件核对证实)' },

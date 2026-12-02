@@ -50,8 +50,6 @@
               <button id="btn-export" data-i18n="btnExport">导出…</button>
             </div>
             <div class="pop-actions pop-extra">
-              <button id="btn-bundle-import" data-i18n="btnBundleImport">导入配置包…</button>
-              <button id="btn-bundle-export" data-i18n="btnBundleExport">导出配置包…</button>
               <button id="btn-gkdb-import" data-i18n="btnGkdbImport">从老软件 .gkdb 导入…</button>
               <button id="btn-del" class="danger-text" data-i18n="btnDel">删除</button>
             </div>
@@ -220,6 +218,11 @@
                   <option value="9|9|Ctrl + Cmd + F">Ctrl + Cmd + F — 全屏</option>
                   <option value="8|20|Cmd + Q">Cmd + Q — 退出应用</option>
                   <option value="8|26|Cmd + W">Cmd + W — 关闭窗口</option>
+                  </optgroup>
+                  <optgroup label="系统电源 (HID 硬件键)" data-i18n-label="optGroupPower">
+                  <option value="sys|sleep|系统休眠" data-i18n="sysSleep">系统休眠 (Sleep)</option>
+                  <option value="sys|power|系统关机" data-i18n="sysPower">系统关机 (Power Down)</option>
+                  <option value="sys|wake|系统唤醒" data-i18n="sysWake">系统唤醒 (Wake Up)</option>
                   </optgroup>
                 </select>
                 <p class="hint" data-i18n="shortcutHint">macOS 下 Cmd = Win 键, Option = Alt 键。需要别的组合键, 用"键盘功能"直接按下捕捉。</p>
@@ -409,7 +412,7 @@
         <div id="help-body-zh">
           <h4>基本用法</h4>
           <ol>
-            <li>在"按键映射"里点击键盘上的键, 在右侧面板选择功能: 默认 / 键盘功能(含组合键) / 鼠标 / 宏 / 连击 / 快捷键 (Windows、macOS 系统快捷键) / 多媒体 / 禁用。</li>
+            <li>在"按键映射"里点击键盘上的键, 在右侧面板选择功能: 默认 / 键盘功能(含组合键) / 鼠标 / 宏 / 连击 / 快捷键 (Windows、macOS 系统快捷键及休眠/关机/唤醒电源键) / 多媒体 / 禁用。</li>
             <li>每次点"应用到草稿"只是改<b>软件里的草稿</b>, 不会碰键盘。支持"场景模板"、"互换…"、"已改键清单"与"配置档对比"。</li>
             <li>确认底部"待下发变更"无误后, 点"写入到键盘"才会真正写入。下发期间请勿拔线或按键。</li>
             <li>宏在"宏库"页录制和编辑, 支持导入/导出、批量延时调整与鼠标事件; 保存后回到"按键映射"绑定到键上。</li>
@@ -434,8 +437,25 @@
             <li><b>检测不到设备</b>: 先关闭老配置软件(GM108 Keyboard.exe), 它独占设备; 再拔插 USB。</li>
             <li><b>徽章显示 BOOT (黄色)</b>: 键盘处于刷固件模式(设备 ID 7040), 见下方救援流程收尾。</li>
             <li><b>下发中止</b>: 红字会写明在哪一步熔断, 拔插 USB 重试; 反复失败请不要再强行写入。</li>
-            <li><b>用老软件改过键盘 / 换了电脑</b>: 本工具记录的"键盘当前状态"已不准, 先点下面的按钮, 下次写入会全量下发。<br><button class="btn-mark-unknown">标记键盘状态未知</button></li>
+            <li><b>用老软件改过键盘 / 换了电脑</b>: 建议先点顶栏<b>「从键盘读取」</b>直接拉回当前实际键位与宏库；或点下方按钮标记未知，下次写入全量下发。<br><button class="btn-mark-unknown">标记键盘状态未知</button></li>
+            <li><b>只读设备体检</b>: 只读探测心跳、设备信息 (<code>04 05</code>)、参数段 (<code>04 16</code>)、键位 (<code>04 10</code>) 与宏库 (<code>04 14</code>) 校验和，不写键盘、不改本地档案。<br><button class="btn-diag" data-i18n="diagBtn">只读设备体检</button><div class="diag-result" hidden></div></li>
           </ul>
+          <h4>出厂 Fn 快捷键速查 (GM108 V1.16 固件 &amp; 说明书)</h4>
+          <p class="hint">以随附说明书与实机 GM108 V1.16 固件（<code>0x86CC</code> 默认 Fn 表）为准。</p>
+          <table class="fn-ref-table">
+            <thead><tr><th>组合键 / 按键</th><th>功能说明</th></tr></thead>
+            <tbody>
+              <tr><td><code>Fn + F1 / F2 / F3 / F4</code></td><td>我的电脑 / 浏览器主页 / 播放器 / 停止</td></tr>
+              <tr><td><code>Fn + F5 / F6 / F7</code></td><td>播放或暂停 / 上一曲 / 下一曲</td></tr>
+              <tr><td>独立多媒体键 (小键盘上方 4 键)</td><td>音量 + / 音量 − / 静音 / 计算器</td></tr>
+              <tr><td><code>Fn + 左 Win</code></td><td>Win 键锁定 / 解除 (同时屏蔽右 Win 与菜单键)</td></tr>
+              <tr><td><code>Fn + 左 Alt</code></td><td>Alt ↔ Win 位置互换开关</td></tr>
+              <tr><td><code>Fn + CapsLock</code></td><td>CapsLock ↔ 左 Ctrl 位置互换开关</td></tr>
+              <tr><td><code>Fn + Space</code> (长按 3 秒)</td><td>恢复出厂默认</td></tr>
+              <tr><td><code>Fn + Tab</code></td><td>默认模式 / 驱动加载模式切换</td></tr>
+              <tr><td><code>Fn + Esc</code></td><td>复位变速与刷新率</td></tr>
+            </tbody>
+          </table>
           <h4>键盘救砖 (K3-BOOT 救援)</h4>
           <p class="warn-title">仅在键盘完全无反应(所有键+灯全灭)时才需要。熔断机制会尽量避免走到这一步。</p>
           <ol>
@@ -452,7 +472,7 @@
         <div id="help-body-en" hidden>
           <h4>Basic Usage</h4>
           <ol>
-            <li>On the <b>Keymap</b> tab, click a key and choose an action on the right panel: Default / Key &amp; Combo / Mouse / Macro / Sequence / Shortcut (Windows &amp; macOS) / Media / Disable.</li>
+            <li>On the <b>Keymap</b> tab, click a key and choose an action on the right panel: Default / Key &amp; Combo / Mouse / Macro / Sequence / Shortcut (Windows, macOS &amp; System Sleep/Power/Wake) / Media / Disable.</li>
             <li>Clicking <b>Apply to Draft</b> only updates the local draft. You can also use <b>Presets</b>, <b>Swap…</b>, and <b>Changes</b> diff view.</li>
             <li>Verify pending changes in the bottom bar and click <b>Write to Keyboard</b>. Do not unplug or press keys while writing.</li>
             <li>Record and edit macros on the <b>Macros</b> tab (supports export/import, mouse recording, drag reorder, and batch delay tools).</li>
@@ -476,8 +496,25 @@
           <ul>
             <li><b>Device not detected</b>: Close the official legacy GANSS software (it holds the device exclusively) and replug USB.</li>
             <li><b>Yellow BOOT badge</b>: Keyboard is in bootloader mode (<code>0C45:7040</code>). Use the recovery steps below.</li>
-            <li><b>Changed keys with legacy software or switched PCs</b>: Click below to mark the local baseline unknown so the next write sends everything.<br><button class="btn-mark-unknown">Mark Keyboard State Unknown</button></li>
+            <li><b>Changed keys with legacy software or switched PCs</b>: Click <b>Read from KB</b> in the top bar first to sync active remaps and macros, or mark the baseline unknown below.<br><button class="btn-mark-unknown">Mark Keyboard State Unknown</button></li>
+            <li><b>Read-Only Device Diagnostics</b>: Reads heartbeat, device info (<code>04 05</code>), param block (<code>04 16</code>), keymap (<code>04 10</code>), and macro checksums (<code>04 14</code>) without modifying the keyboard or local files.<br><button class="btn-diag" data-i18n="diagBtn">Read-Only Diagnostics</button><div class="diag-result" hidden></div></li>
           </ul>
+          <h4>Factory Fn Shortcuts (GM108 V1.16 Firmware &amp; Manual)</h4>
+          <p class="hint">Verified against the GM108 manual and actual V1.16 firmware (<code>0x86CC</code> Fn table).</p>
+          <table class="fn-ref-table">
+            <thead><tr><th>Shortcut / Key</th><th>Behavior</th></tr></thead>
+            <tbody>
+              <tr><td><code>Fn + F1 / F2 / F3 / F4</code></td><td>My Computer / Browser Home / Media Player / Stop</td></tr>
+              <tr><td><code>Fn + F5 / F6 / F7</code></td><td>Play or Pause / Previous Track / Next Track</td></tr>
+              <tr><td>Dedicated media keys (4 keys above numpad)</td><td>Volume + / Volume − / Mute / Calculator</td></tr>
+              <tr><td><code>Fn + Left Win</code></td><td>Win Key Lock toggle (also blocks Right Win and Menu key)</td></tr>
+              <tr><td><code>Fn + Left Alt</code></td><td>Swap Alt ↔ Win toggle</td></tr>
+              <tr><td><code>Fn + CapsLock</code></td><td>Swap CapsLock ↔ Left Ctrl toggle</td></tr>
+              <tr><td><code>Fn + Space</code> (hold 3s)</td><td>Restore factory defaults</td></tr>
+              <tr><td><code>Fn + Tab</code></td><td>Default / Driver mode switch</td></tr>
+              <tr><td><code>Fn + Esc</code></td><td>Reset repeat / polling rate</td></tr>
+            </tbody>
+          </table>
           <h4>Firmware Rescue (K3-BOOT)</h4>
           <p class="warn-title">Only needed if the keyboard is completely unresponsive (all keys and LEDs dead).</p>
           <ol>

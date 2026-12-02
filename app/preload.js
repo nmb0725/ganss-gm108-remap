@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('api', {
   getDeviceStatus: () => ipcRenderer.invoke('device:get-status'),
   onDeviceChanged: subscribe('device:changed', a => [a[0]]),
   getFirmwareVersion: () => ipcRenderer.invoke('device:version'),
+  runDiagnostics: () => ipcRenderer.invoke('device:diagnostics'),
 
   listProfiles: () => ipcRenderer.invoke('cfg:list'),
   loadProfile: (name) => ipcRenderer.invoke('cfg:load', name),

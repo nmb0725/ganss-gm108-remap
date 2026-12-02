@@ -3,7 +3,8 @@
 // 金样基线: test/fixtures/golden-*.json (由 probe/golden-extract.js 从老软件抓包提取)
 const crypto = require('crypto');
 const { entrySig } = require('../renderer/entry-sig');
-const { hidLabel, modsLabel, MOUSE_LABEL } = require('../renderer/keymap-codes');
+const { hidLabel, modsLabel, MOUSE_LABEL, SYSTEM_LABEL } = require('../renderer/keymap-codes');
+const SYSTEM_BIT = { power: 0x01, sleep: 0x02, wake: 0x04 };
 
 const SEG_BYTES = 640;      // 10 块 x 64B
 const N_BLOCKS = 10;
@@ -36,7 +37,7 @@ const MACRO_WRITE_MAX_BLOCKS = 47;    // 构建与写入上限 (安全余量)
 const macroBlocksFor = end => Math.ceil(end / BLOCK_BYTES) + 1;
 const MACRO_DATA_END_MAX = (MACRO_WRITE_MAX_BLOCKS - 1) * BLOCK_BYTES; // 2944
 const MACRO_POOL_BYTES = MACRO_DATA_END_MAX - MACRO_POOL; // 2544
-// 04 17 段第 1 字节: 1..13 个宏时恒为 0x0a (cap_m_size.log 13 次"情景模式→确定"全部如此), 不是宏数量
+// 04 17 段第 1 字节: 上位机常量 0x0a (1..13 个宏时老软件恒发 0x0a); 反汇编证实固件键码链不读取该字节
 const MACRO17_BYTE0 = 0x0a;
 // 单条延时记录可表示 0x0FFFFFFF ms; 老软件界面上限 99999999 (8 位)。更长的等待由编码器拆成多条记录
 const DELAY_REC_MAX = 0x0FFFFFFF;
@@ -53,7 +54,7 @@ const CMD = {
   macroHeader: [0x04, 0x15, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, MACRO_BLOCKS], // 块数位按段长改写, 见 macroHeaderFor()
   macroCountReadHeader: [0x04, 0x16, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 1],
   macroCount: [0x04, 0x17, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 1],
-  commit: [0x04, 0xf0] // 金样: 13段与17段之间发射一次, 无 GET (发射后不管)
+  commit: [0x04, 0xf0] // 固件 0x813E: 写 8B 灯效/链路状态到 flash 0x6200 (非宏提交); 宏会话保留发送以与老软件抓包一致, 无 GET
 };
 
 const macroHeaderFor = blocks => { const h = CMD.macroHeader.slice(); h[8] = blocks; return h; };
@@ -151,6 +152,12 @@ function buildKeymap(config) {
         if (!Number.isInteger(o.loop) || o.loop < 1 || o.loop > 255) throw new ProtocolAbort('build', `宏循环次数无效: ${o.loop} (需 1..255)`);
         buf[at + 3] = o.loop;
       }
+    }
+    // 系统电源控制(V1.16 固件 0x24B2 + 报告 ID 2): 04 <bit> 00 00 (01=关机, 02=休眠, 04=唤醒)
+    else if (o.action === 'system') {
+      const bit = SYSTEM_BIT[o.code];
+      if (!bit) throw new ProtocolAbort('build', `系统电源功能无效: ${o.code}`);
+      buf[at] = 0x04; buf[at + 1] = bit;
     }
     else throw new ProtocolAbort('build', `未知动作: ${o.action}`);
   }
@@ -371,12 +378,51 @@ async function runMacroReadSession(dev, opts = {}) {
   return { ok: true, segment: res.segment, checksum: res.checksum, bytes: res.segment.length };
 }
 
+// 04 05 设备信息块 (flash 0x9000, 2 块 = 128B)
+async function runDeviceInfoReadSession(dev, opts = {}) {
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { try { dev.close(); } catch {} throw e; } };
+  await step('preflight', () => heartbeat(dev, 'preflight', sleep));
+  const res = await runReadSegmentSession(dev, CMD.infoReadHeader, 0x05, 2, opts);
+  await step('final-hb', () => heartbeat(dev, 'final-hb', sleep));
+  return { ok: true, segment: res.segment, checksum: res.checksum, bytes: res.segment.length };
+}
+
+// 04 16 参数段 (flash 0x9080, 1 块 = 64B)
+async function runParamReadSession(dev, opts = {}) {
+  const sleep = opts.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const step = async (name, fn) => { try { return await fn(); } catch (e) { try { dev.close(); } catch {} throw e; } };
+  await step('preflight', () => heartbeat(dev, 'preflight', sleep));
+  const res = await runReadSegmentSession(dev, CMD.macroCountReadHeader, 0x16, 1, opts);
+  await step('final-hb', () => heartbeat(dev, 'final-hb', sleep));
+  return { ok: true, segment: res.segment, checksum: res.checksum, bytes: res.segment.length };
+}
+
+// 解析 04 05 设备信息块: [4..5]=VID(LE), [6..7]=PID(LE), [8..9]=疑似 BCD 版本 (16 01 -> 1.16)
+function decodeDeviceInfo(buf) {
+  const b = Buffer.from(buf || []);
+  if (b.length < 12) throw new ProtocolAbort('decode', `设备信息长度不足 (${b.length}B < 12B)`);
+  const vid = b.readUInt16LE(4);
+  const pid = b.readUInt16LE(6);
+  const vidHex = '0x' + vid.toString(16).toUpperCase().padStart(4, '0');
+  const pidHex = '0x' + pid.toString(16).toUpperCase().padStart(4, '0');
+  const vLo = b[8], vHi = b[9];
+  const versionBytesHex = `${vLo.toString(16).padStart(2, '0')} ${vHi.toString(16).padStart(2, '0')}`;
+  const isBcd = x => (x & 0x0f) <= 9 && ((x >>> 4) & 0x0f) <= 9;
+  const versionGuess = (isBcd(vLo) && isBcd(vHi) && (vLo !== 0 || vHi !== 0))
+    ? `${vHi.toString(16)}.${vLo.toString(16).padStart(2, '0')}`
+    : null;
+  const headerHex = b.subarray(0, Math.min(16, b.length)).toString('hex');
+  return { vid, pid, vidHex, pidHex, versionBytes: [vLo, vHi], versionBytesHex, versionGuess, headerHex };
+}
+
 // 640B 键位段 -> { overrides, unknownCells, hasTrailer }
 function decodeKeymap(buf) {
   const b = Buffer.from(buf || []);
   const minLen = (MAX_CELL + 1) * 4;
   if (b.length < minLen) throw new ProtocolAbort('decode', `键位段长度不足 (${b.length}B < ${minLen}B)`);
   const BTN_REV = { 0x01: 'left', 0x02: 'right', 0x04: 'middle', 0x08: 'back', 0x10: 'forward' };
+  const SYSTEM_REV = { 0x01: 'power', 0x02: 'sleep', 0x04: 'wake' };
   const isValidKeyOrMod = k => Number.isInteger(k) && ((k >= 1 && k <= 0xdf) || (k >= 0xe0 && k <= 0xe7));
   const overrides = [];
   const unknownCells = [];
@@ -416,6 +462,9 @@ function decodeKeymap(buf) {
       const entry = { cell, action: 'macro', slot: d1, mode: d2, target };
       if (d2 === 1) entry.loop = d3;
       overrides.push(entry);
+    } else if (t === 0x04 && d2 === 0x00 && d3 === 0x00 && SYSTEM_REV[d1]) {
+      const code = SYSTEM_REV[d1];
+      overrides.push({ cell, action: 'system', code, target: (SYSTEM_LABEL && SYSTEM_LABEL[code]) || code });
     } else {
       unknownCells.push({ cell, bytes: [t, d1, d2, d3] });
     }
@@ -519,19 +568,16 @@ function probeHeartbeat(dev) {
   } catch { return null; }
 }
 
-// 固件版本 (04 02 应答: [5],[6] 为版本字节)。不传 alive: 只读用途, 且 mi_00 接口此处版本字节全零
-function readFirmwareVersion(dev) {
-  dev.set(Buffer.from(CMD.status));
-  const r = verifyResp(dev.get(), 0x02, 'version');
-  if (r.length < 7) return null;
-  if (!r[5] && !r[6]) return null; // 实测: mi_00 接口不上报版本(全零), 交由 UI 显示"未知"
-  return `${r[5]}.${r[6]}`;
+// 固件反汇编 (0x4EB0) 已证实: 04 02 应答 [5..8] 是 32-bit 字节校验和而非固件版本, 非读写会话时全零。
+// 保留导出签名以兼容旧调用, 不再向设备发送 04 02。版本类信息见 04 05 (decodeDeviceInfo)。
+function readFirmwareVersion(_dev) {
+  return null;
 }
 
 module.exports = {
   SEG_BYTES, N_BLOCKS, BLOCK_BYTES, MIN_CELL, MAX_CELL,
   MACRO_SLOTS, MACRO_POOL, MACRO_POOL_BYTES, MACRO_SEG_BYTES, MACRO_BLOCKS, MACRO_MAX_BLOCKS, MACRO_WRITE_MAX_BLOCKS, MACRO_DATA_END_MAX, MAX_DELAY_MS,
   macroBlocksFor, macroHeaderFor, macroReadHeaderFor, sumBytes32, readRespChecksum,
-  CMD, ProtocolAbort, buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, splitBlocks, verifyResp, entrySig, MACRO_MOUSE,
-  runKeymapSession, runMacroWriteSession, runReadSegmentSession, runKeymapReadSession, runMacroReadSession, probeHeartbeat, readFirmwareVersion
+  CMD, ProtocolAbort, buildKeymap, buildMacroSegments, decodeKeymap, decodeMacroSegment, decodeDeviceInfo, splitBlocks, verifyResp, entrySig, MACRO_MOUSE, SYSTEM_BIT,
+  runKeymapSession, runMacroWriteSession, runReadSegmentSession, runKeymapReadSession, runMacroReadSession, runDeviceInfoReadSession, runParamReadSession, probeHeartbeat, readFirmwareVersion
 };
