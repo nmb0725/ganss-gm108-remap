@@ -14,6 +14,8 @@ firmware/extracted/*_trimmed.bin
 *.log
 *.tar.gz
 probe/*.txt
+__pycache__/
+*.pyc
 .screenshots/
 .trae/
 .trae-html-share-packages/
