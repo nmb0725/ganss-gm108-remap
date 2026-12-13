@@ -108,9 +108,10 @@ npm run dist:mac                 # 打包 macOS arm64 + x64 目录产物
 - **宏库段（写 `04 15` / 读 `04 14`）**：100 槽指针表与宏数据区，每步 4 字节（按键 / 鼠标 / 延时），段长随宏内容动态变化。
 - **逆向与验证**：协议通过对官方老软件抓包逆向得出，各类编码均逐字节比对实测；[`probe/`](probe/) 目录保留了逆向与抓包脚本（如基于 Frida 的 `cap.js`）供学习参考。
 
-### 许可
+### 作者与许可
 
-[MIT](LICENSE)
+- **作者**：NMB ([@nmb0725](https://github.com/nmb0725))
+- **许可**：[MIT](LICENSE)
 
 ---
 
@@ -217,6 +218,7 @@ The keyboard runs on a **SONiX SN32F240B** (ARM Cortex-M0). Configuration is tra
 - **Macro section (`04 15` write / `04 14` read)**: 100-slot pointer table plus variable-length 4-byte step records (key / mouse / delay).
 - **Reverse-engineered protocol**: verified byte-for-byte against official software USB captures; [`probe/`](probe/) preserves capture and analysis scripts (such as Frida-based `cap.js`).
 
-### License
+### Author & License
 
-[MIT](LICENSE)
+- **Author**: NMB ([@nmb0725](https://github.com/nmb0725))
+- **License**: [MIT](LICENSE)
