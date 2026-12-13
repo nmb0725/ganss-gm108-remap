@@ -1,5 +1,11 @@
 # GANSS GM108 改键工具 / GM108 Remap Tool
 
+[![Author](https://img.shields.io/badge/author-NMB-7c3aed)](https://github.com/nmb0725)
+[![Release](https://img.shields.io/github/v/release/nmb0725/ganss-gm108-remap?color=2f6fed)](https://github.com/nmb0725/ganss-gm108-remap/releases)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0891b2)
+![Keyboard](https://img.shields.io/badge/keyboard-GANSS%20GM108-059669)
+[![License](https://img.shields.io/badge/license-MIT-64748b)](LICENSE)
+
 **中文** | [English](#english)
 
 ---
